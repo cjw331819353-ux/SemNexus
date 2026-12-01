@@ -1,0 +1,13 @@
+# 契約測試環境（make contract）：
+# - 獨立項目名 -p semnexus-contract，臨時數據卷，跑完即刪；
+# - 不映射宿主機端口，不影響正在運行的開發環境；
+# - 給被測服務注入測試需要的數據源憑據（演示數倉 / 不可連接的帶密碼 URL）。
+services:
+  postgres:
+    ports: !reset []
+  gateway:
+    ports: !reset []
+  service:
+    environment:
+      SEMNEXUS_DS_CONTRACT_WH_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
+      SEMNEXUS_DS_CONTRACT_BAD_URL: postgresql+psycopg://admin:topsecret@no-such-host.invalid:5432/x?connect_timeout=2

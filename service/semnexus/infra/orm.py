@@ -106,15 +106,52 @@ class AliasBinding(Timestamps, Base):
     scope_subject: Mapped[SubjectArea | None] = relationship(lazy="joined")
 
 
+class DataSource(Timestamps, Base):
+    __tablename__ = "data_source"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(16))
+    description: Mapped[str | None] = mapped_column(Text)
+    domain_id: Mapped[int | None] = mapped_column(ForeignKey("business_domain.id"))
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    credential_ref: Mapped[str | None] = mapped_column(String(256))
+    sync_interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sync_status: Mapped[str | None] = mapped_column(String(16))
+
+    domain: Mapped[BusinessDomain | None] = relationship(lazy="joined")
+
+
+class SyncRun(Base):
+    __tablename__ = "sync_run"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    data_source_id: Mapped[int] = mapped_column(ForeignKey("data_source.id"))
+    status: Mapped[str] = mapped_column(String(16))
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=False)
+    stats: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    triggered_by: Mapped[str | None] = mapped_column(String(128))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Dataset(Timestamps, Base):
     __tablename__ = "dataset"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    source: Mapped[str | None] = mapped_column(String(64))
+    data_source_id: Mapped[int | None] = mapped_column(ForeignKey("data_source.id"))
+    source: Mapped[str | None] = mapped_column(String(64))  # 舊字段：自由文本來源，保留兼容
     schema_name: Mapped[str | None] = mapped_column(String(128))
     table_name: Mapped[str] = mapped_column(String(256))
+    kind: Mapped[str] = mapped_column(String(16), default="table")
     description: Mapped[str | None] = mapped_column(Text)
     domain_id: Mapped[int | None] = mapped_column(ForeignKey("business_domain.id"))
+    props: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    sync_state: Mapped[str] = mapped_column(String(16), default="active")
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    data_source: Mapped[DataSource | None] = relationship(lazy="joined")
     fields: Mapped[list["DatasetField"]] = relationship(
         back_populates="dataset", order_by="DatasetField.id", lazy="selectin"
     )
@@ -123,16 +160,35 @@ class Dataset(Timestamps, Base):
     def qualified_name(self) -> str:
         return f"{self.schema_name}.{self.table_name}" if self.schema_name else self.table_name
 
+    @property
+    def ref(self) -> str:
+        """全局唯一引用：source_code:schema.table（無數據源時為 schema.table）"""
+        return (
+            f"{self.data_source.code}:{self.qualified_name}"
+            if self.data_source
+            else self.qualified_name
+        )
+
 
 class DatasetField(Base):
     __tablename__ = "dataset_field"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     dataset_id: Mapped[int] = mapped_column(ForeignKey("dataset.id"))
     name: Mapped[str] = mapped_column(String(256))
-    data_type: Mapped[str | None] = mapped_column(String(64))
+    data_type: Mapped[str | None] = mapped_column(String(256))
     description: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[str] = mapped_column(String(16), default="column")
+    json_path: Mapped[str | None] = mapped_column(String(512))
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
+    ordinal: Mapped[int | None] = mapped_column(Integer)
+    props: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    sync_state: Mapped[str] = mapped_column(String(16), default="active")
 
     dataset: Mapped[Dataset] = relationship(back_populates="fields", lazy="joined")
+
+    @property
+    def active(self) -> bool:
+        return self.sync_state == "active" and self.dataset.sync_state == "active"
 
 
 class FieldBinding(Timestamps, Base):

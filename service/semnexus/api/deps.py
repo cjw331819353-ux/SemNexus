@@ -5,11 +5,9 @@ from sqlalchemy.orm import Session
 
 from semnexus.app.common import Principal
 from semnexus.app.index_service import process_pending
-from semnexus.app.lexicon_service import lexicon_store
 from semnexus.config import get_settings
 from semnexus.domain.errors import AppError
 from semnexus.infra.db import get_sessionmaker
-from semnexus.nlp.lexicon import Lexicon
 
 
 class Unauthorized(AppError):
@@ -47,10 +45,6 @@ def require(role: str):
         return p
 
     return dep
-
-
-def get_lexicon(db: Session = Depends(get_db)) -> Lexicon:
-    return lexicon_store.get(db)
 
 
 def commit(db: Session) -> None:

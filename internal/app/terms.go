@@ -1,0 +1,486 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/cjw331819353-ux/SemNexus/internal/domain"
+	"github.com/cjw331819353-ux/SemNexus/internal/store"
+)
+
+// ---------------- 輸出結構 ----------------
+
+// TermOut 術語（字段與 Python TermOut 一致）。
+type TermOut struct {
+	ID         int64          `json:"id"`
+	Domain     string         `json:"domain"`
+	Subject    *string        `json:"subject"`
+	Code       string         `json:"code"`
+	Name       string         `json:"name"`
+	NameEn     *string        `json:"name_en"`
+	TermType   string         `json:"term_type"`
+	Definition *string        `json:"definition"`
+	Formula    *string        `json:"formula"`
+	Owner      *string        `json:"owner"`
+	Status     string         `json:"status"`
+	Version    int            `json:"version"`
+	ReplacedBy *int64         `json:"replaced_by"`
+	Extra      map[string]any `json:"extra"`
+	domainID   int64
+	subjectID  *int64
+}
+
+// TermPage 術語分頁。
+type TermPage struct {
+	Items []*TermOut `json:"items"`
+	Total int        `json:"total"`
+}
+
+// AliasBindingOut 別名綁定。
+type AliasBindingOut struct {
+	ID           int64   `json:"id"`
+	TermID       int64   `json:"term_id"`
+	Text         string  `json:"text"`
+	AliasType    string  `json:"alias_type"`
+	ScopeDomain  *string `json:"scope_domain"`
+	ScopeSubject *string `json:"scope_subject"`
+	Weight       float64 `json:"weight"`
+	Source       string  `json:"source"`
+	Status       string  `json:"status"`
+}
+
+// ---------------- 輸入結構 ----------------
+
+// AliasIn 新增別名。
+type AliasIn struct {
+	Text         string   `json:"text"`
+	AliasType    string   `json:"alias_type"`
+	ScopeDomain  *string  `json:"scope_domain"`
+	ScopeSubject *string  `json:"scope_subject"`
+	Weight       *float64 `json:"weight"`
+}
+
+// TermCreate 新建術語（創建後為草稿）。
+type TermCreate struct {
+	Domain     string         `json:"domain"`
+	Subject    *string        `json:"subject"`
+	Code       string         `json:"code"`
+	Name       string         `json:"name"`
+	NameEn     *string        `json:"name_en"`
+	TermType   string         `json:"term_type"`
+	Definition *string        `json:"definition"`
+	Formula    *string        `json:"formula"`
+	Owner      *string        `json:"owner"`
+	Extra      map[string]any `json:"extra"`
+	Aliases    []AliasIn      `json:"aliases"`
+}
+
+// TermPatch 術語局部更新；Set* 表示字段出現在請求中。Subject 為空表示清除主題域。
+type TermPatch struct {
+	Subject, Name, NameEn, TermType, Definition, Formula, Owner                                *string
+	Extra                                                                                      map[string]any
+	SetSubject, SetName, SetNameEn, SetTermType, SetDefinition, SetFormula, SetOwner, SetExtra bool
+}
+
+// TermQuery 術語列表過濾條件。
+type TermQuery struct {
+	Domain, Subject, TermType, Status, Code, Q string
+	Offset, Limit                              int
+}
+
+// ---------------- 術語 ----------------
+
+const termSelect = `SELECT t.id, d.code, s.path, t.code, t.name, t.name_en, t.term_type, t.definition,
+	t.formula, t.owner, t.status, t.version, t.replaced_by, t.extra, t.domain_id, t.subject_id
+	FROM term t JOIN business_domain d ON d.id = t.domain_id LEFT JOIN subject_area s ON s.id = t.subject_id`
+
+// scanTerm 讀取一行術語。
+func scanTerm(row pgx.Row) (*TermOut, error) {
+	t := &TermOut{}
+	err := row.Scan(&t.ID, &t.Domain, &t.Subject, &t.Code, &t.Name, &t.NameEn, &t.TermType, &t.Definition,
+		&t.Formula, &t.Owner, &t.Status, &t.Version, &t.ReplacedBy, &t.Extra, &t.domainID, &t.subjectID)
+	if t.Extra == nil {
+		t.Extra = map[string]any{}
+	}
+	return t, err
+}
+
+// GetTerm 按 id 查術語，不存在返回 404。
+func (s *Service) GetTerm(ctx context.Context, tx pgx.Tx, id int64) (*TermOut, error) {
+	t, err := scanTerm(tx.QueryRow(ctx, termSelect+` WHERE t.id = $1`, id))
+	if store.IsNoRows(err) {
+		return nil, domain.NotFound("術語不存在：%d", id)
+	}
+	return t, err
+}
+
+// ListTerms 按條件分頁查詢術語（按 id 升序）；主題域過濾只在指定業務域時生效。
+func (s *Service) ListTerms(ctx context.Context, tx pgx.Tx, q TermQuery) (*TermPage, error) {
+	var where []string
+	var args []any
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf(cond, len(args)))
+	}
+	if q.Domain != "" {
+		d, err := s.GetDomain(ctx, tx, q.Domain)
+		if err != nil {
+			return nil, err
+		}
+		add("t.domain_id = $%d", d.ID)
+		if q.Subject != "" {
+			sub, err := s.ResolveSubject(ctx, tx, d, q.Subject)
+			if err != nil {
+				return nil, err
+			}
+			add("t.subject_id = $%d", sub.ID)
+		}
+	}
+	if q.TermType != "" {
+		add("t.term_type = $%d", q.TermType)
+	}
+	if q.Status != "" {
+		add("t.status = $%d", q.Status)
+	}
+	if q.Code != "" {
+		add("t.code = $%d", q.Code)
+	}
+	if q.Q != "" {
+		add("t.name ILIKE $%d", "%"+q.Q+"%")
+	}
+	cond := ""
+	if len(where) > 0 {
+		cond = " WHERE " + strings.Join(where, " AND ")
+	}
+	page := &TermPage{Items: []*TermOut{}}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM term t`+cond, args...).Scan(&page.Total); err != nil {
+		return nil, err
+	}
+	args = append(args, q.Offset, q.Limit)
+	rows, err := tx.Query(ctx, fmt.Sprintf(`%s%s ORDER BY t.id OFFSET $%d LIMIT $%d`,
+		termSelect, cond, len(args)-1, len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (*TermOut, error) { return scanTerm(r) })
+	if err != nil {
+		return nil, err
+	}
+	page.Items = append(page.Items, items...)
+	return page, nil
+}
+
+// CreateTerm 新建草稿術語並添加初始別名。
+func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, in TermCreate) (*TermOut, error) {
+	d, err := s.GetDomain(ctx, tx, in.Domain)
+	if err != nil {
+		return nil, err
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM term WHERE domain_id = $1 AND code = $2)`,
+		d.ID, in.Code).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, domain.Conflict("術語 code 已存在：%s/%s", in.Domain, in.Code)
+	}
+	var subjectID *int64
+	if in.Subject != nil && *in.Subject != "" {
+		sub, err := s.ResolveSubject(ctx, tx, d, *in.Subject)
+		if err != nil {
+			return nil, err
+		}
+		subjectID = &sub.ID
+	}
+	if in.Extra == nil {
+		in.Extra = map[string]any{}
+	}
+	var id int64
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO term (domain_id, subject_id, code, name, name_en, term_type, definition, formula, owner,
+		                   extra, status, created_by, updated_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11, $11) RETURNING id`,
+		d.ID, subjectID, in.Code, in.Name, in.NameEn, in.TermType, in.Definition, in.Formula, in.Owner,
+		in.Extra, actor.Name).Scan(&id); err != nil {
+		return nil, err
+	}
+	t, err := s.GetTerm(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range in.Aliases {
+		if _, err := s.AddAlias(ctx, tx, actor, t, a, "manual", ""); err != nil {
+			return nil, err
+		}
+	}
+	return t, audit(ctx, tx, actor, "create", "term", &t.ID, in)
+}
+
+// UpdateTerm 局部更新術語；已廢棄不可改，已發布的修改升版本，並觸發重建索引。
+func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch) (*TermOut, error) {
+	t, err := s.GetTerm(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if t.Status == "deprecated" {
+		return nil, domain.Conflict("已廢棄術語不能修改")
+	}
+	if p.SetSubject {
+		t.subjectID = nil
+		if p.Subject != nil && *p.Subject != "" {
+			sub, err := s.ResolveSubject(ctx, tx, &DomainOut{ID: t.domainID, Code: t.Domain}, *p.Subject)
+			if err != nil {
+				return nil, err
+			}
+			t.subjectID = &sub.ID
+		}
+	}
+	if p.SetName {
+		t.Name = *p.Name
+	}
+	if p.SetNameEn {
+		t.NameEn = p.NameEn
+	}
+	if p.SetTermType {
+		t.TermType = *p.TermType
+	}
+	if p.SetDefinition {
+		t.Definition = p.Definition
+	}
+	if p.SetFormula {
+		t.Formula = p.Formula
+	}
+	if p.SetOwner {
+		t.Owner = p.Owner
+	}
+	if p.SetExtra {
+		t.Extra = p.Extra
+	}
+	if t.Status == "published" {
+		t.Version++ // TODO(P1)：已發布術語修改走「新版本 + 重新審核」
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE term SET subject_id = $2, name = $3, name_en = $4, term_type = $5, definition = $6, formula = $7,
+		        owner = $8, extra = $9, version = $10, updated_by = $11, updated_at = now() WHERE id = $1`,
+		t.ID, t.subjectID, t.Name, t.NameEn, t.TermType, t.Definition, t.Formula, t.Owner, t.Extra,
+		t.Version, actor.Name); err != nil {
+		return nil, err
+	}
+	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
+		return nil, err
+	}
+	if err := audit(ctx, tx, actor, "update", "term", &t.ID, p); err != nil {
+		return nil, err
+	}
+	return s.GetTerm(ctx, tx, t.ID)
+}
+
+// Transition 執行生命週期動作。審批時一併發布草稿別名；廢棄時可指定替代術語。
+func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, action string, replacedBy *int64) (*TermOut, error) {
+	t, err := s.GetTerm(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := actor.Require(domain.RequiredRole(action)); err != nil {
+		return nil, err
+	}
+	next, err := domain.NextStatus(t.Status, action)
+	if err != nil {
+		return nil, err
+	}
+	if action == "approve" {
+		if _, err := tx.Exec(ctx,
+			`UPDATE alias_binding SET status = 'published', updated_at = now() WHERE term_id = $1 AND status = 'draft'`,
+			t.ID); err != nil {
+			return nil, err
+		}
+	}
+	var payload any
+	if action == "deprecate" && replacedBy != nil {
+		if *replacedBy == t.ID {
+			return nil, domain.Invalid("replaced_by 不能指向自己")
+		}
+		if _, err := s.GetTerm(ctx, tx, *replacedBy); err != nil {
+			return nil, err
+		}
+		t.ReplacedBy = replacedBy
+		payload = map[string]any{"replaced_by": *replacedBy}
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE term SET status = $2, replaced_by = $3, updated_by = $4, updated_at = now() WHERE id = $1`,
+		t.ID, next, t.ReplacedBy, actor.Name); err != nil {
+		return nil, err
+	}
+	t.Status = next
+	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
+		return nil, err
+	}
+	return t, audit(ctx, tx, actor, action, "term", &t.ID, payload)
+}
+
+// ---------------- 別名 ----------------
+
+const bindingSelect = `SELECT b.id, b.term_id, a.text, b.alias_type, sd.code, ss.path, b.weight, b.source, b.status
+	FROM alias_binding b JOIN alias a ON a.id = b.alias_id
+	LEFT JOIN business_domain sd ON sd.id = b.scope_domain_id
+	LEFT JOIN subject_area ss ON ss.id = b.scope_subject_id`
+
+// scanBinding 讀取一行別名綁定。
+func scanBinding(row pgx.Row) (*AliasBindingOut, error) {
+	b := &AliasBindingOut{}
+	err := row.Scan(&b.ID, &b.TermID, &b.Text, &b.AliasType, &b.ScopeDomain, &b.ScopeSubject, &b.Weight, &b.Source, &b.Status)
+	return b, err
+}
+
+// getOrCreateAlias 按歸一化文本去重；歸一化與拼音由智能語義引擎計算（不需要詞典）。
+func (s *Service) getOrCreateAlias(ctx context.Context, tx pgx.Tx, text string) (int64, error) {
+	text = strings.TrimSpace(text)
+	items, err := s.Engine.Analyze(ctx, []string{text}, -1, true)
+	if err != nil {
+		return 0, err
+	}
+	norm := items[0].GetNormalized()
+	var pinyin *string
+	if p := items[0].GetPinyin(); p != "" {
+		pinyin = &p
+	}
+	var id int64
+	err = tx.QueryRow(ctx, `SELECT id FROM alias WHERE text_norm = $1`, norm).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !store.IsNoRows(err) {
+		return 0, err
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO alias (text, text_norm, pinyin) VALUES ($1, $2, $3) RETURNING id`,
+		text, norm, pinyin).Scan(&id)
+	return id, err
+}
+
+// AddAlias 給術語添加別名綁定。forceStatus 為空時：術語已發布且操作者是審核員 → 直接生效，否則草稿。
+func (s *Service) AddAlias(ctx context.Context, tx pgx.Tx, actor domain.Principal, t *TermOut, in AliasIn, source, forceStatus string) (*AliasBindingOut, error) {
+	var scopeDomain *DomainOut
+	var scopeDomainID, scopeSubjectID *int64
+	if in.ScopeDomain != nil && *in.ScopeDomain != "" {
+		d, err := s.GetDomain(ctx, tx, *in.ScopeDomain)
+		if err != nil {
+			return nil, err
+		}
+		scopeDomain, scopeDomainID = d, &d.ID
+	}
+	if in.ScopeSubject != nil && *in.ScopeSubject != "" {
+		within := scopeDomain
+		if within == nil {
+			within = &DomainOut{ID: t.domainID, Code: t.Domain}
+		}
+		sub, err := s.ResolveSubject(ctx, tx, within, *in.ScopeSubject)
+		if err != nil {
+			return nil, err
+		}
+		scopeSubjectID = &sub.ID
+	}
+	aliasID, err := s.getOrCreateAlias(ctx, tx, in.Text)
+	if err != nil {
+		return nil, err
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM alias_binding WHERE alias_id = $1 AND term_id = $2
+		   AND scope_domain_id IS NOT DISTINCT FROM $3 AND scope_subject_id IS NOT DISTINCT FROM $4)`,
+		aliasID, t.ID, scopeDomainID, scopeSubjectID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, domain.Conflict("別名綁定已存在：%s → %s", in.Text, t.Code)
+	}
+	status := forceStatus
+	if status == "" {
+		status = "draft"
+		if t.Status == "published" && actor.Has("reviewer") {
+			status = "published"
+		}
+	}
+	weight, aliasType := 1.0, in.AliasType
+	if in.Weight != nil {
+		weight = *in.Weight
+	}
+	if aliasType == "" {
+		aliasType = "slang"
+	}
+	var id int64
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO alias_binding (alias_id, term_id, alias_type, scope_domain_id, scope_subject_id, weight, source, status)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		aliasID, t.ID, aliasType, scopeDomainID, scopeSubjectID, weight, source, status).Scan(&id); err != nil {
+		return nil, err
+	}
+	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
+		return nil, err
+	}
+	if err := audit(ctx, tx, actor, "add_alias", "term", &t.ID, in); err != nil {
+		return nil, err
+	}
+	return scanBinding(tx.QueryRow(ctx, bindingSelect+` WHERE b.id = $1`, id))
+}
+
+// ListAliases 列出術語的全部別名綁定（按 id 升序）。
+func (s *Service) ListAliases(ctx context.Context, tx pgx.Tx, termID int64) ([]*AliasBindingOut, error) {
+	if _, err := s.GetTerm(ctx, tx, termID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, bindingSelect+` WHERE b.term_id = $1 ORDER BY b.id`, termID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (*AliasBindingOut, error) { return scanBinding(r) })
+	if out == nil {
+		out = []*AliasBindingOut{}
+	}
+	return out, err
+}
+
+// getBinding 按 id 查別名綁定，不存在返回 404。
+func (s *Service) getBinding(ctx context.Context, tx pgx.Tx, id int64) (*AliasBindingOut, error) {
+	b, err := scanBinding(tx.QueryRow(ctx, bindingSelect+` WHERE b.id = $1`, id))
+	if store.IsNoRows(err) {
+		return nil, domain.NotFound("別名綁定不存在：%d", id)
+	}
+	return b, err
+}
+
+// ApproveBinding 審核通過一條別名綁定（需要 reviewer）。
+func (s *Service) ApproveBinding(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64) (*AliasBindingOut, error) {
+	if err := actor.Require("reviewer"); err != nil {
+		return nil, err
+	}
+	b, err := s.getBinding(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE alias_binding SET status = 'published', updated_at = now() WHERE id = $1`, id); err != nil {
+		return nil, err
+	}
+	b.Status = "published"
+	if err := enqueueTerm(ctx, tx, b.TermID); err != nil {
+		return nil, err
+	}
+	return b, audit(ctx, tx, actor, "approve_alias", "alias_binding", &b.ID, nil)
+}
+
+// DeleteBinding 刪除一條別名綁定。
+func (s *Service) DeleteBinding(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64) error {
+	b, err := s.getBinding(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := enqueueTerm(ctx, tx, b.TermID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM alias_binding WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return audit(ctx, tx, actor, "delete_alias", "alias_binding", &b.ID, nil)
+}

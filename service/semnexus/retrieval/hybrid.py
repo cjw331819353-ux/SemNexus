@@ -42,11 +42,12 @@ class HybridSearcher:
         session: Session,
         q: PreparedQuery,
         f: SearchFilter,
-        boost_fn: Callable[[int], float] | None = None,
+        boosts_fn: Callable[[set[int]], dict[int, float]] | None = None,
         rerank: bool = False,
     ) -> list[FusedHit]:
         results = {r.name: r.retrieve(session, q, f, self.per_channel_k) for r in self.retrievers}
         term_ids = {h.term_id for hits in results.values() for h in hits}
-        boosts = {t: boost_fn(t) for t in term_ids} if boost_fn else None
+        # 一次性批量計算加權（例如按術語所屬業務域），避免逐個查詢
+        boosts = boosts_fn(term_ids) if boosts_fn and term_ids else None
         fused = calibrate(rrf_fuse(results, self.weights, self.rrf_k, boosts))
         return self.reranker.rerank(q, fused) if rerank else fused

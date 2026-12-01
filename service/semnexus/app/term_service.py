@@ -5,8 +5,8 @@ from semnexus.app.common import Principal, audit, enqueue_term
 from semnexus.app.domain_service import get_domain, resolve_subject
 from semnexus.domain.errors import Conflict, Invalid, NotFound
 from semnexus.domain.lifecycle import next_status, required_role
+from semnexus.infra.engine import get_engine
 from semnexus.infra.orm import Alias, AliasBinding, BusinessDomain, Term
-from semnexus.nlp.text import has_cjk, normalize_text, to_pinyin
 from semnexus.schemas.term import (
     AliasBindingOut,
     AliasIn,
@@ -122,7 +122,8 @@ def update_term(db: Session, term_id: int, data: TermUpdate, actor: Principal) -
     changes = data.model_dump(exclude_unset=True)
     if "subject" in changes:
         ref = changes.pop("subject")
-        t.subject_id = resolve_subject(db, t.domain, ref).id if ref else None
+        # 賦值關係對象而不是外鍵 id：只改 subject_id 時已加載的 t.subject 不會刷新，響應會返回舊值
+        t.subject = resolve_subject(db, t.domain, ref) if ref else None
     for k, v in changes.items():
         setattr(t, k, v)
     t.updated_by = actor.name
@@ -159,14 +160,17 @@ def transition(
 
 # ---------------- 別名 ----------------
 def get_or_create_alias(db: Session, text: str) -> Alias:
-    norm = normalize_text(text.strip())
-    a = db.scalar(select(Alias).where(Alias.text_norm == norm))
-    if a:
-        return a
-    a = Alias(text=text.strip(), text_norm=norm, pinyin=to_pinyin(norm) if has_cjk(norm) else None)
-    db.add(a)
+    """按歸一化文本去重：已存在則複用，否則新建（同時保存拼音，供同音容錯）。"""
+    # 歸一化與拼音由引擎計算；不需要詞典（lexicon_version=-1），寫路徑不依賴詞典可用
+    (analysis,) = get_engine().analyze([text.strip()], -1, with_pinyin=True)
+    norm = analysis.normalized
+    existing = db.scalar(select(Alias).where(Alias.text_norm == norm))
+    if existing:
+        return existing
+    alias = Alias(text=text.strip(), text_norm=norm, pinyin=analysis.pinyin or None)
+    db.add(alias)
     db.flush()
-    return a
+    return alias
 
 
 def add_alias(

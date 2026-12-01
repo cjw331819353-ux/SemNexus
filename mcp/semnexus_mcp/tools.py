@@ -21,7 +21,7 @@ WRITE_SAFE = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
 )
 
-Topic = Literal["overview", "normalize", "sql", "lookup", "curation", "parameters"]
+Topic = Literal["overview", "normalize", "sql", "api", "lookup", "curation", "parameters"]
 TermType = Literal["metric", "dimension", "dim_value", "entity", "time_expr", "concept"]
 
 DomainArg = Annotated[
@@ -80,7 +80,7 @@ def register(mcp: MCPServer) -> None:
             Topic,
             Field(
                 description="overview=總覽與工具地圖；normalize=業務問題歸一化；sql=查數寫 SQL；"
-                "lookup=解釋術語；curation=詞庫整理；parameters=參數約定與錯誤處理"
+                "api=通過 API 查數；lookup=解釋術語；curation=詞庫整理；parameters=參數約定與錯誤處理"
             ),
         ] = "overview",
     ) -> dict:
@@ -213,12 +213,13 @@ def register(mcp: MCPServer) -> None:
         ],
         dataset: DatasetArg = None,
     ) -> list[dict]:
-        """取術語在數據集上的字段綁定與值映射（寫 SQL 專用）。
+        """取術語在數據集（表或 API）上的字段綁定與值映射。
 
-        何時調用：歸一化完成、歧義已確認，準備寫 SQL，且需要限定到某張表時。
-        返回：[{term_id, field_bindings[{dataset, field, role, expression, filter}],
-        value_mappings[{dataset, field, operator, values}]}]。
-        規則：SQL 只能使用這裡返回的表、字段、表達式、過濾條件，詳見 get_usage_guide('sql')。"""
+        何時調用：歸一化完成、歧義已確認，準備寫 SQL 或調 API，且需要限定到某個數據集時。
+        返回：[{term_id, field_bindings[{dataset, field, kind, role, expression, filter, location?,
+        json_path?, api?}], value_mappings[{dataset, field, kind, operator, values, ...}]}]。
+        kind=table/view 按 get_usage_guide('sql') 寫 SQL；kind=api 按 get_usage_guide('api') 組裝接口調用。
+        只能使用這裡返回的表 / 接口、字段、表達式和過濾條件。"""
         rows = await call(get_client().lookup_bindings, term_ids, dataset)
         return [
             {
@@ -228,6 +229,24 @@ def register(mcp: MCPServer) -> None:
             }
             for r in rows
         ]
+
+    @mcp.tool(annotations=READ)
+    async def get_dataset(
+        dataset: Annotated[
+            str,
+            Field(
+                description="數據集引用，直接使用綁定返回的 dataset 值，如 dw_pg:dw.dws_trade_d "
+                "或 trade_api:getTradeStats"
+            ),
+        ],
+    ) -> dict:
+        """查看一個數據集的結構：表的全部列（類型、主鍵、註釋），或 API 的方法、路徑、參數與響應字段。
+
+        何時調用：寫 SQL 需要綁定之外的關聯鍵 / 分區字段；調 API 前確認必填參數、枚舉值和響應路徑。
+        返回：{ref, kind, description, api?{method, path, base_url}, fields[{name, type, description,
+        location?, json_path?, required?, primary_key?, enum?}]}。只包含當前仍存在的字段。
+        注意：表結構僅用於組裝查詢；業務概念必須通過綁定確定，不要從列名猜測口徑。"""
+        return shaping.dataset(await call(get_client().get_dataset, dataset))
 
     @mcp.tool(annotations=WRITE_SAFE)
     async def submit_feedback(

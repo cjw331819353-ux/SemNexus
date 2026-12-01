@@ -46,3 +46,6 @@ SemNexus 是一個**企業語義中台**：把散落在業務人員口中的「�
 - [05-interfaces.md](05-interfaces.md) — REST API、MCP（工具 / 指南 / 資源 / prompts）、入口 Skill
 - [06-project-structure.md](06-project-structure.md) — 項目目錄結構與模塊職責
 - [07-roadmap.md](07-roadmap.md) — 分階段實施計劃、風險與待決事項
+- [08-data-binding.md](08-data-binding.md) — 數據綁定層：SQL / OpenAPI 數據源同步、表字段與 API 映射、映射清單
+- [09-go-core-python-engine.md](09-go-core-python-engine.md) — **Go 核心 + Python 智能引擎**：邊界、gRPC 契約、目錄結構、遷移步驟
+- [10-web-console.md](10-web-console.md) — 管理端：頁面、設計規範、運行方式

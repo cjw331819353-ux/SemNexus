@@ -12,12 +12,57 @@ def term(t: dict[str, Any], with_definition: bool = True) -> dict[str, Any]:
     return _drop_none({k: t.get(k) for k in keys})
 
 
+def _target(b: dict[str, Any]) -> dict[str, Any]:
+    """綁定的物理位置。表字段：dataset + field；API：再帶 location / json_path / api{method,path}。"""
+    out = {
+        "dataset": b.get("dataset_ref") or b.get("dataset"),
+        "field": b.get("field"),
+        "kind": b.get("dataset_kind", "table"),
+    }
+    if b.get("dataset_kind") == "api":
+        out |= {"location": b.get("location"), "json_path": b.get("json_path"), "api": b.get("api")}
+    return out
+
+
 def field_binding(b: dict[str, Any]) -> dict[str, Any]:
-    return _drop_none({k: b.get(k) for k in ("dataset", "field", "role", "expression", "filter")})
+    return _drop_none(_target(b) | {k: b.get(k) for k in ("role", "expression", "filter")})
 
 
 def value_mapping(v: dict[str, Any]) -> dict[str, Any]:
-    return _drop_none({k: v.get(k) for k in ("dataset", "field", "operator", "values")})
+    return _drop_none(_target(v) | {k: v.get(k) for k in ("operator", "values")})
+
+
+def dataset(d: dict[str, Any]) -> dict[str, Any]:
+    fields = []
+    for f in d.get("fields", []):
+        props = f.get("props") or {}
+        fields.append(
+            _drop_none(
+                {
+                    "name": f["name"],
+                    "type": f.get("data_type"),
+                    "description": f.get("description"),
+                    "location": f.get("location") if d.get("kind") == "api" else None,
+                    "json_path": f.get("json_path"),
+                    "required": f.get("required") or None,
+                    "primary_key": props.get("primary_key"),
+                    "enum": props.get("enum"),
+                }
+            )
+        )
+    return _drop_none(
+        {
+            "ref": d["ref"],
+            "kind": d.get("kind"),
+            "description": d.get("description"),
+            "api": {
+                k: d["props"].get(k) for k in ("method", "path", "base_url") if d["props"].get(k)
+            }
+            if d.get("kind") == "api"
+            else None,
+            "fields": fields,
+        }
+    )
 
 
 def normalize_result(r: dict[str, Any]) -> dict[str, Any]:

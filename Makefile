@@ -1,42 +1,66 @@
 COMPOSE := docker compose -f deploy/docker-compose.yml
 RUN_IN := $(COMPOSE) run --rm --no-deps -v $(CURDIR):/app service
 
-.PHONY: help up down logs migrate seed test test-integration lint lock plugin mcp-stdio dev
+WEB_NODE := docker run --rm -v $(CURDIR)/web:/web -w /web node:22-bookworm-slim
+
+.PHONY: go-gen go-check proto contract engine web-dev web-check help up down logs migrate seed test lint lock plugin mcp-stdio dev
 
 help:
-	@echo "make up               啟動 postgres + service + worker（docker）"
+	@echo "make up               啟動全部服務（postgres / engine / service / worker / core / gateway / web）"
 	@echo "make seed             寫入演示數據"
-	@echo "make test             單元測試（容器內）"
-	@echo "make test-integration 集成測試（需 postgres）"
+	@echo "make test             單元測試：service / mcp / engine（容器內）"
 	@echo "make lint             ruff + import-linter"
 	@echo "make lock             生成 / 更新 uv.lock"
 	@echo "make plugin           打包 Agent 插件到 dist/semnexus-plugin"
 	@echo "make dev              本機 uv 啟動 API（需本機安裝 uv）"
+	@echo "make proto            從 proto/ 重新生成 Python gRPC 代碼（Go 用 make go-gen）"
+	@echo "make go-check         Go 核心：gofmt + vet + 單元測試"
+	@echo "make contract         黑盒 HTTP 契約測試（獨立臨時環境）"
+	@echo "make web-dev          前端熱更新開發 http://localhost:5173"
+	@echo "make web-check        前端類型檢查 + 構建"
 
 up:
-	$(COMPOSE) up -d --build postgres service worker
+	$(COMPOSE) up -d --build postgres engine service worker core gateway web
 
 down:
 	$(COMPOSE) down
 
 logs:
-	$(COMPOSE) logs -f service worker
+	$(COMPOSE) logs -f engine service worker
 
 migrate:
 	$(COMPOSE) run --rm service sh -c "cd service && alembic upgrade head"
 
 seed:
-	$(COMPOSE) run --rm -e SEMNEXUS_BASE_URL=http://service:8000/api/v1 -e SEMNEXUS_API_KEY=dev-admin-key \
+	$(COMPOSE) run --rm -e SEMNEXUS_BASE_URL=http://gateway/api/v1 -e SEMNEXUS_API_KEY=dev-admin-key \
 		service python scripts/seed_demo.py
 
 test:
-	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && pytest service/tests/unit mcp/tests"
+	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && pytest service/tests mcp/tests engine/tests"
 
-test-integration:
-	$(COMPOSE) up -d postgres
-	$(COMPOSE) run --rm -v $(CURDIR):/app \
-		-e SEMNEXUS_TEST_DATABASE_URL=postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus_test \
-		service sh -c "uv sync --all-packages --frozen -q && pytest service/tests/integration"
+# 黑盒 HTTP 契約測試：起一套獨立的臨時環境（postgres + engine + service），跑完即銷毀
+# 默認只測 Python 核心；M1 起用 make contract CONTRACT_TARGET=gateway 經網關驗收 Go
+CONTRACT_TARGET ?= python
+ifeq ($(CONTRACT_TARGET),gateway)
+CONTRACT_SERVICES := postgres engine service worker core gateway
+CONTRACT_BASE := http://gateway
+CONTRACT_INTERNAL := http://service:8000
+else
+CONTRACT_SERVICES := postgres engine service worker
+CONTRACT_BASE := http://service:8000
+CONTRACT_INTERNAL := http://service:8000
+endif
+CT := docker compose -p semnexus-contract -f deploy/docker-compose.yml -f deploy/docker-compose.contract.yml
+
+contract:
+	$(CT) up -d --build --wait $(CONTRACT_SERVICES)
+	$(CT) run --rm --no-deps -v $(CURDIR):/app \
+		-e SEMNEXUS_CONTRACT_BASE_URL=$(CONTRACT_BASE) \
+		-e SEMNEXUS_CONTRACT_WAREHOUSE_URL=postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus \
+		-e SEMNEXUS_CONTRACT_INTERNAL_TOKEN=dev-internal-token \
+		-e SEMNEXUS_CONTRACT_INTERNAL_URL=$(CONTRACT_INTERNAL) \
+			service sh -c "uv sync --all-packages --frozen -q && pytest tests/contract $(PYTEST_ARGS)"; \
+	rc=$$?; $(CT) down -v; exit $$rc
 
 lint:
 	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && ruff check . && lint-imports"
@@ -56,3 +80,28 @@ mcp-stdio:
 
 dev:
 	cd service && uv run alembic upgrade head && uv run semnexus-api --reload
+
+web-dev:
+	$(COMPOSE) --profile dev up web-dev
+
+web-check:
+	$(WEB_NODE) sh -c "npm ci --no-audit --no-fund && npm run build"
+
+# 從 engine.proto 生成 Python gRPC 代碼（Go 代碼在 M1 用 buf 生成到 gen/）
+proto:
+	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && python -m grpc_tools.protoc -I proto \
+		--python_out=proto/python --grpc_python_out=proto/python --pyi_out=proto/python \
+		proto/semnexus_proto/engine/v1/engine.proto"
+
+# ---------- Go 核心 ----------
+GO := docker run --rm -e GOTOOLCHAIN=local -v $(CURDIR):/src -w /src -v semnexus-gomod:/go/pkg/mod -v semnexus-gobuild:/root/.cache/go-build golang:1.24.8
+
+# 從 engine.proto 生成 Go gRPC 代碼到 gen/
+go-gen:
+	$(GO) sh -c "go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6 && \
+		go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1 && \
+		go install github.com/bufbuild/buf/cmd/buf@v1.50.0 && cd proto && buf generate"
+
+# 格式、靜態檢查、單元測試
+go-check:
+	$(GO) sh -c 'test -z "$$(gofmt -l cmd internal)" || (gofmt -l cmd internal; exit 1); go vet ./... && go test ./...'

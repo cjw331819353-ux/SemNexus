@@ -32,9 +32,9 @@ def filter_sql(f: SearchFilter) -> tuple[str, dict[str, Any]]:
         clauses.append(
             "sd.term_id IN ("
             " SELECT fb.term_id FROM field_binding fb JOIN dataset_field df ON df.id = fb.field_id"
-            " WHERE df.dataset_id = :dataset_id"
+            " WHERE df.dataset_id = :dataset_id AND df.sync_state = 'active'"
             " UNION SELECT vm.term_id FROM value_mapping vm JOIN dataset_field df2"
-            " ON df2.id = vm.field_id WHERE df2.dataset_id = :dataset_id)"
+            " ON df2.id = vm.field_id WHERE df2.dataset_id = :dataset_id AND df2.sync_state = 'active')"
         )
         params["dataset_id"] = f.dataset_id
     return " AND ".join(clauses), params

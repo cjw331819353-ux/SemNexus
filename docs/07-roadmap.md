@@ -22,7 +22,7 @@
 - 管理端 Web：術語樹、別名管理、建議審核、導入差異報告、檢索調試頁（顯示各通道排名）；
 - `suggest_alias`、未命中挖掘任務、反饋驅動的採納率特徵；
 - 重排模型；完善 MCP 指南中的 `sql`、`curation` 主題，按試點反饋迭代工具描述；
-- 數據目錄同步（對接現有元數據平台）；
+- ~~數據源接入：SQL 表結構與 OpenAPI 接口同步、表字段 / API 映射清單~~（已提前完成，見 [08](08-data-binding.md)）；對接企業數據目錄（DataHub / OpenMetadata）；
 - 按業務域的細粒度權限，MCP Streamable HTTP + OAuth。
 
 ### P2 · 規模化與智能化

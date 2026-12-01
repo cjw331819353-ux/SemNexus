@@ -25,3 +25,8 @@ class Invalid(AppError):
 class Forbidden(AppError):
     status = 403
     title = "Forbidden"
+
+
+class Unavailable(AppError):
+    status = 503
+    title = "Service Unavailable"

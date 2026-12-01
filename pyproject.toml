@@ -9,12 +9,14 @@ dependencies = []
 package = false
 
 [tool.uv.workspace]
-members = ["service", "mcp", "sdk"]
+members = ["service", "mcp", "sdk", "engine", "proto/python"]
 
 [tool.uv.sources]
 semnexus-service = { workspace = true }
 semnexus-mcp = { workspace = true }
 semnexus-client = { workspace = true }
+semnexus-engine = { workspace = true }
+semnexus-proto = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -22,11 +24,13 @@ dev = [
   "pytest-asyncio>=0.24",
   "ruff>=0.8",
   "import-linter>=2.1",
+  "grpcio-tools>=1.68",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["proto/python/semnexus_proto/engine/v1/engine_pb2*"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
@@ -36,26 +40,38 @@ ignore = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["service/tests", "mcp/tests"]
+testpaths = ["service/tests", "mcp/tests", "engine/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-q"
 
 # 依賴方向約束：mcp 只能通過 sdk 訪問 service
 [tool.importlinter]
-root_packages = ["semnexus", "semnexus_mcp", "semnexus_client"]
+root_packages = ["semnexus", "semnexus_mcp", "semnexus_client", "semnexus_engine", "semnexus_proto"]
 
 [[tool.importlinter.contracts]]
-name = "mcp 不得直接依賴 service"
+name = "mcp 不得直接依賴 service / engine"
 type = "forbidden"
 source_modules = ["semnexus_mcp"]
-forbidden_modules = ["semnexus"]
+forbidden_modules = ["semnexus", "semnexus_engine"]
 
 [[tool.importlinter.contracts]]
-name = "sdk 不得依賴 service / mcp"
+name = "sdk 不得依賴 service / mcp / engine"
 type = "forbidden"
 source_modules = ["semnexus_client"]
-forbidden_modules = ["semnexus", "semnexus_mcp"]
+forbidden_modules = ["semnexus", "semnexus_mcp", "semnexus_engine"]
+
+[[tool.importlinter.contracts]]
+name = "核心只能通過 gRPC 契約調用引擎"
+type = "forbidden"
+source_modules = ["semnexus"]
+forbidden_modules = ["semnexus_engine"]
+
+[[tool.importlinter.contracts]]
+name = "引擎無狀態：不得依賴核心 / mcp / sdk"
+type = "forbidden"
+source_modules = ["semnexus_engine"]
+forbidden_modules = ["semnexus", "semnexus_mcp", "semnexus_client"]
 
 [[tool.importlinter.contracts]]
 name = "service 分層"
@@ -63,11 +79,22 @@ type = "layers"
 layers = [
   "semnexus.api",
   "semnexus.app",
-  "semnexus.retrieval | semnexus.normalize",
-  "semnexus.nlp",
+  "semnexus.retrieval | semnexus.connectors",
   "semnexus.domain",
 ]
 containers = []
 
+[[tool.importlinter.contracts]]
+name = "engine 分層"
+type = "layers"
+layers = [
+  "semnexus_engine.server",
+  "semnexus_engine.servicer",
+  "semnexus_engine.lexicon_cache | semnexus_engine.dictionary",
+  "semnexus_engine.normalize",
+  "semnexus_engine.nlp",
+]
+containers = []
+
 [tool.ruff.lint.isort]
-known-first-party = ["semnexus", "semnexus_mcp", "semnexus_client"]
+known-first-party = ["semnexus", "semnexus_mcp", "semnexus_client", "semnexus_engine", "semnexus_proto"]

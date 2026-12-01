@@ -1,0 +1,105 @@
+openapi: 3.0.3
+info:
+  title: Trade Service API（演示）
+  version: 1.2.0
+servers:
+  - url: https://trade-api.example.internal
+paths:
+  /v1/trade/stats:
+    get:
+      operationId: getTradeStats
+      summary: 交易统计（按时间范围、会员等级汇总）
+      tags: [trade]
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          description: 开始日期
+          schema: {type: string, format: date}
+        - name: end_date
+          in: query
+          required: true
+          description: 结束日期
+          schema: {type: string, format: date}
+        - name: customer_level
+          in: query
+          description: 会员等级，可多选
+          schema:
+            type: array
+            items: {type: string, enum: [VIP1, VIP2, VIP3, VIP4]}
+        - $ref: '#/components/parameters/ShopId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: {type: integer}
+                  data: {$ref: '#/components/schemas/TradeStats'}
+  /v1/customers/search:
+    post:
+      operationId: searchCustomers
+      summary: 客户检索
+      tags: [customer]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filters]
+              properties:
+                filters:
+                  type: object
+                  properties:
+                    level:
+                      type: array
+                      description: 会员等级
+                      items: {type: string, enum: [VIP1, VIP2, VIP3, VIP4]}
+                    registered_after: {type: string, format: date}
+                page: {type: integer, default: 1}
+                size: {type: integer, default: 20}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      total: {type: integer}
+                      items:
+                        type: array
+                        items: {$ref: '#/components/schemas/Customer'}
+components:
+  parameters:
+    ShopId:
+      name: shop_id
+      in: query
+      description: 店铺 ID，不传为全部店铺
+      schema: {type: integer, format: int64}
+  schemas:
+    TradeStats:
+      type: object
+      properties:
+        gmv: {type: number, description: 下单金额}
+        pay_amount: {type: number, description: 实付金额}
+        new_users: {type: integer, description: 新注册用户数}
+        daily:
+          type: array
+          items:
+            type: object
+            properties:
+              dt: {type: string, format: date}
+              gmv: {type: number}
+    Customer:
+      type: object
+      properties:
+        customer_id: {type: integer, format: int64}
+        level: {type: string, enum: [VIP1, VIP2, VIP3, VIP4]}
+        total_spend: {type: number, description: 累计消费}

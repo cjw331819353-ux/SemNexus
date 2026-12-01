@@ -12,6 +12,7 @@ import time
 
 from semnexus.app.index_service import enqueue_all, process_pending
 from semnexus.infra.db import get_sessionmaker
+from semnexus.workers.sync import sync_due
 
 log = logging.getLogger("semnexus.worker")
 
@@ -38,7 +39,15 @@ def main() -> None:
         with Session() as db:
             log.info("enqueued %d terms", enqueue_all(db))
 
+    last_sync_check = 0.0
     while not stop:
+        # 每分鐘檢查一次到期的數據源同步（同步產生的 outbox 事件在下一輪被索引）
+        if not args.once and time.monotonic() - last_sync_check >= 60:
+            last_sync_check = time.monotonic()
+            try:
+                sync_due()
+            except Exception:
+                log.exception("scheduled sync failed")
         try:
             with Session() as db:
                 n = process_pending(db)

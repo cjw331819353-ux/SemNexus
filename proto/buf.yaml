@@ -1,0 +1,6 @@
+# buf 配置：proto/ 為模塊根目錄，Go 與 Python 共用同一份契約
+version: v2
+modules:
+  - path: .
+lint:
+  use: [STANDARD]

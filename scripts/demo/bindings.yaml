@@ -1,0 +1,68 @@
+# 映射清單：術語 → 物理表字段 / API 字段
+# 導入：POST /api/v1/bindings:import（Content-Type: application/yaml），?dry_run=true 只校驗
+# 字段綁定給 role（metric / dimension / filter / key），值映射給 values（+ operator），二選一。
+version: 1
+bindings:
+  # ---------- 數倉表（demo_dw） ----------
+  - term: ecommerce/gmv
+    source: demo_dw
+    dataset: dw.dws_trade_d
+    field: gmv_amt
+    role: metric
+    expression: SUM(gmv_amt)
+    filter: order_status <> 'CANCEL'
+    is_primary: true
+  - term: ecommerce/sales_amount
+    source: demo_dw
+    dataset: dw.dws_trade_d
+    field: pay_amt
+    role: metric
+    expression: SUM(pay_amt) - SUM(refund_amt)
+    is_primary: true
+  - term: ecommerce/gross_profit
+    source: demo_dw
+    dataset: dw.dws_trade_d
+    field: cost_amt
+    role: metric
+    expression: SUM(pay_amt) - SUM(refund_amt) - SUM(cost_amt)
+  - term: ecommerce/new_user
+    source: demo_dw
+    dataset: dw.dws_trade_d
+    field: new_user_cnt
+    role: metric
+    expression: SUM(new_user_cnt)
+  - term: ecommerce/high_value_customer
+    source: demo_dw
+    dataset: dw.dim_customer
+    field: customer_level
+    operator: in
+    values: [VIP3, VIP4]
+  - term: b2b/key_account
+    source: demo_dw
+    dataset: crm.account
+    field: account_tier
+    values: [KA]
+
+  # ---------- 交易服務 API（trade_api） ----------
+  - term: ecommerce/gmv
+    source: trade_api
+    dataset: getTradeStats
+    field: response.data.gmv
+    role: metric
+  - term: ecommerce/new_user
+    source: trade_api
+    dataset: getTradeStats
+    field: response.data.new_users
+    role: metric
+  - term: ecommerce/high_value_customer
+    source: trade_api
+    dataset: getTradeStats
+    field: query.customer_level
+    operator: in
+    values: [VIP3, VIP4]
+  - term: ecommerce/high_value_customer
+    source: trade_api
+    dataset: searchCustomers
+    field: body.filters.level
+    operator: in
+    values: [VIP3, VIP4]

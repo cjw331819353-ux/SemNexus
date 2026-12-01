@@ -34,7 +34,7 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 1. 用戶問題含業務指標、客戶 / 商品分層、內部縮寫、相對時間時，回答 / 查數 / 寫 SQL 之前先調用 `normalize_text`。
 2. `status = needs_confirmation` 的項必須向用戶確認後才能繼續；確認後調用 `submit_feedback`。
 3. `unmatched` 中的詞不要臆測含義，請用戶解釋。
-4. 寫 SQL 只使用工具返回的字段綁定、表達式、過濾條件和值映射，不要自己猜字段名。
+4. 寫 SQL / 調 API 只使用工具返回的綁定（表字段或 API 參數 / 響應字段）、表達式、過濾條件和值映射，不要自己猜字段名或接口。
 5. `suggest_alias` 只產生待審建議，不會立即生效，要如實告訴用戶。
 
 ## 工具地圖
@@ -45,7 +45,8 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 | 把一句話裡的黑話轉成標準術語 + 字段 + 時間範圍 | `normalize_text` |
 | 查某個詞是什麼意思、口徑是什麼 | `search_terms` → `get_term` |
 | 已有詞語列表，批量解析 | `resolve_terms` |
-| 寫 SQL 前取某數據集上的字段綁定 | `get_field_mapping` |
+| 寫 SQL / 調 API 前取某數據集上的綁定 | `get_field_mapping` |
+| 查看表結構或 API 的方法、路徑、參數、響應字段 | `get_dataset` |
 | 用戶確認 / 糾正了解析結果 | `submit_feedback` |
 | 用戶解釋了一個新黑話 | `suggest_alias` |
 | 從文檔 / 紀要中挖掘未登記黑話 | `extract_glossary_candidates` |
@@ -53,6 +54,7 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 ## 按任務閱讀詳細指南
 - `normalize`：業務問題歸一化的完整流程與結果處理
 - `sql`：查數 / 寫 SQL 的口徑約束與 SQL 約定
+- `api`：通過 API 綁定組裝接口調用（參數填充、讀取響應字段）
 - `lookup`：解釋術語的檢索方法與回答格式
 - `curation`：詞庫整理（挖掘黑話、去重、提交建議、導入模板）
 - `parameters`：所有參數的取值約定、默認值與錯誤處理
@@ -80,6 +82,7 @@ _NORMALIZE = """\
 - `normalized_text`：把識別出的片段替換成標準名稱後的句子
 - `entities[]`：`index`、`text`（原文片段）、`status`、`confidence`、`term{id,code,name,type,domain}`、
   `resolved{start,end,grain}`（僅時間）、`field_bindings[]`、`value_mappings[]`、`alternatives[]`（僅待確認項）
+  - 綁定中的 `kind` 區分目標：`table` / `view` 是表字段，`api` 是接口字段（另帶 `location`、`json_path`、`api{method,path,base_url}`）
 - `needs_confirmation`：待確認 entity 的 index 列表
 - `unmatched`：未識別片段
 
@@ -88,7 +91,7 @@ _NORMALIZE = """\
 → `normalize_text(text="上個月大客的 GMV 掉了多少？", domain="ecommerce")`
 → 上個月 = 2026-11-01~2026-11-30；大客 = 高價值客戶（`dim_customer.customer_level IN ('VIP3','VIP4')`）；
   GMV = 成交總額（`SUM(dws_trade_d.gmv_amt)`，過濾 `order_status <> 'CANCEL'`）；掉了多少 = 環比變化
-→ 全部 accepted，若要查數繼續看 `sql` 指南。
+→ 全部 accepted，若要查數：綁定是表字段看 `sql` 指南，是 API 字段看 `api` 指南。
 """
 
 _SQL = """\
@@ -96,8 +99,9 @@ _SQL = """\
 先按 `normalize` 指南完成歸一化，並解決所有 `needs_confirmation`。**有未確認歧義時不允許寫 SQL。**
 
 ## 流程
-1. 收集所有 accepted entity 的 `term.id`。
-2. 用戶指定了數據集，或綁定分布在多張表時，調用 `get_field_mapping(term_ids=[...], dataset="schema.table")`。
+1. 收集所有 accepted entity 的 `term.id`。只使用 `kind` 為 `table` / `view` 的綁定；`kind = api` 的按 `api` 指南處理。
+2. 用戶指定了數據集，或綁定分布在多張表時，調用 `get_field_mapping(term_ids=[...], dataset="source:schema.table")`。
+   需要表的其他列（關聯鍵、分區字段）時調用 `get_dataset(dataset="source:schema.table")` 查看表結構。
 3. 組裝 SQL：
    - 指標（`role = metric`）：SELECT 中使用綁定的 `expression`；綁定帶 `filter` 時**必須**加入 WHERE。
    - 維度（`role = dimension`）：GROUP BY 該字段。
@@ -121,6 +125,30 @@ _SQL = """\
 ## 禁止
 - 用綁定之外的字段表示某個業務概念；某概念沒有綁定時告訴用戶「該術語尚未綁定數據字段」。
 - 省略綁定上的 `filter`。
+"""
+
+_API = """\
+## 適用
+`normalize_text` / `get_field_mapping` 返回的綁定中 `kind = api` 時，數據來自接口而不是表。
+綁定附帶：`api{method, path, base_url}`、`location`（參數位置或 `response`）、`json_path`。
+
+## 流程
+1. 先按 `normalize` 指南完成歸一化並解決所有 `needs_confirmation`。
+2. 按接口分組綁定（同一 `dataset` 即同一接口），調用 `get_dataset(dataset=<綁定中的 dataset>)`
+   查看完整的參數列表（含 `required`、`enum`）與響應字段。
+3. 組裝請求：
+   - **參數**：`location` 為 `query` / `path` / `header` / `body` 的綁定與值映射是輸入。
+     值映射 `eq` → 直接填值；`in` → 若參數是數組則填數組，否則逐個值分別請求或詢問用戶；
+     `body` 參數按 `json_path`（如 `$.filters.level`）放入請求體。
+   - **時間**：`resolved.start` / `resolved.end` 填入接口的日期參數（`get_dataset` 中按名稱 / 描述識別，不確定就問用戶）。
+   - **必填參數**沒有任何來源時，詢問用戶，不要編造。
+4. 讀取結果：`location = response` 的綁定是輸出，用 `json_path` 從響應中取值
+   （`[*]` 表示數組逐項）；綁定帶 `expression` 時表示需要對取到的值再做的聚合 / 計算。
+5. 回答時註明數據來源接口（`method path`）與口徑。
+
+## 注意
+- SemNexus 只提供「術語 → 接口字段」的映射，**不代為調用接口**；調用需要你所在環境具備相應的 HTTP 工具與權限。
+- 不要調用綁定之外的接口來表示某個業務概念。
 """
 
 _LOOKUP = """\
@@ -177,7 +205,7 @@ _PARAMETERS = """\
 |------|------|------------|
 | `domain` | 業務域 code，小寫，如 `ecommerce` | `list_domains` 返回的 `code`；為空時用服務端默認域（若配置），否則全域 |
 | `subject` | 主題域 path，如 `ecommerce.trade` | `list_domains` 返回的 `subjects[].path`；匹配整棵子樹 |
-| `dataset` | `schema.table` 或 `table` | 只返回 / 只匹配綁定在該表上的術語；表名不唯一時必須帶 schema |
+| `dataset` | `source:schema.table`（推薦）、`schema.table`、`table`；API 為 `source:operationId` | 直接使用綁定返回的 `dataset` 值；不唯一時會報錯並列出候選 |
 | `term_type` | `metric` 指標 / `dimension` 維度 / `dim_value` 維度取值 / `entity` 實體 / `time_expr` 時間 / `concept` 概念 | |
 | `text` / `query` | 用戶原話 | 原樣傳入，不要改寫；繁體、全角、大小寫由服務端統一 |
 | `query_id` | UUID 字符串 | `normalize_text` / `search_terms` / `resolve_terms` 返回 |
@@ -208,17 +236,28 @@ GUIDES: dict[str, Guide] = {
             "SemNexus 使用總覽",
             "是什麼、必須遵守的規則、工具地圖",
             _OVERVIEW,
-            ("normalize", "sql", "lookup", "curation", "parameters"),
+            ("normalize", "sql", "api", "lookup", "curation", "parameters"),
         ),
         Guide(
             "normalize",
             "業務問題歸一化",
             "黑話 / 口語 → 標準術語 → 字段 / 時間範圍",
             _NORMALIZE,
-            ("sql", "parameters"),
+            ("sql", "api", "parameters"),
         ),
         Guide(
-            "sql", "查數與寫 SQL", "只用平台登記的綁定組裝 SQL", _SQL, ("normalize", "parameters")
+            "sql",
+            "查數與寫 SQL",
+            "只用平台登記的綁定組裝 SQL",
+            _SQL,
+            ("normalize", "api", "parameters"),
+        ),
+        Guide(
+            "api",
+            "通過 API 查數",
+            "用 API 綁定組裝接口調用、讀取響應字段",
+            _API,
+            ("normalize", "sql", "parameters"),
         ),
         Guide("lookup", "解釋術語", "XX 是什麼意思 / 口徑是什麼", _LOOKUP, ("parameters",)),
         Guide("curation", "詞庫整理", "從文檔挖掘黑話、去重、提交建議", _CURATION, ("lookup",)),
@@ -231,9 +270,9 @@ TOPICS = tuple(GUIDES)
 SERVER_INSTRUCTIONS = (
     "SemNexus：企業業務黑話 / 口語 → 標準術語 → 數據字段的語義服務。\n"
     "首次使用或不確定怎麼調用時，先調用 get_usage_guide（默認 overview），按任務再讀 "
-    "normalize / sql / lookup / curation / parameters 指南。\n"
+    "normalize / sql / api / lookup / curation / parameters 指南。\n"
     "核心規則：業務口語先 normalize_text；needs_confirmation 必須問用戶；unmatched 不臆測；"
-    "寫 SQL 只用返回的綁定；suggest_alias 需審核才生效。"
+    "寫 SQL / 調 API 只用返回的綁定；suggest_alias 需審核才生效。"
 )
 
 

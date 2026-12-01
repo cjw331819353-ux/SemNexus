@@ -12,15 +12,22 @@ dependencies = [
   "psycopg[binary]>=3.2",
   "pgvector>=0.3.6",
   "alembic>=1.14",
-  "jieba>=0.42.1",
-  "opencc-python-reimplemented>=0.1.7",
-  "pypinyin>=0.53",
   "httpx>=0.27",
+  "pyyaml>=6.0",
+  "grpcio>=1.68",
+  "semnexus-proto",
 ]
+
+[project.optional-dependencies]
+# 非 PostgreSQL 數據源的驅動，按需安裝：uv sync --all-packages --extra mysql
+mysql = ["pymysql>=1.1"]
+clickhouse = ["clickhouse-sqlalchemy>=0.3"]
+hive = ["pyhive[hive_pure_sasl]>=0.7"]
 
 [project.scripts]
 semnexus-api = "semnexus.main:run"
 semnexus-worker = "semnexus.workers.indexer:main"
+semnexus-sync = "semnexus.workers.sync:main"
 
 [build-system]
 requires = ["hatchling"]

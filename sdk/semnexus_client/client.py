@@ -42,7 +42,8 @@ class SemNexusClient:
             raise SemNexusError(0, f"無法連接 {self._http.base_url}：{e}") from e
         if resp.status_code >= 400:
             try:
-                detail = resp.json().get("detail", resp.text)
+                body = resp.json()
+                detail = body.get("detail") or body  # 清單導入的 422 返回逐條結果
             except ValueError:
                 detail = resp.text
             raise SemNexusError(resp.status_code, str(detail))
@@ -202,3 +203,38 @@ class SemNexusClient:
 
     def add_value_mapping(self, term_id: int, **body: Any) -> dict:
         return self.request("POST", f"/terms/{term_id}/value-mappings", json=body)
+
+    # ---------- 數據綁定層 ----------
+    def get_dataset(self, ref: str, include_missing: bool = False) -> dict:
+        return self.request("GET", f"/datasets/{ref}", params={"include_missing": include_missing})
+
+    def list_datasets(self, source: str | None = None, kind: str | None = None) -> list[dict]:
+        return self.request("GET", "/datasets", params=_clean({"source": source, "kind": kind}))
+
+    def list_datasources(self) -> list[dict]:
+        return self.request("GET", "/datasources")
+
+    def create_datasource(self, **body: Any) -> dict:
+        return self.request("POST", "/datasources", json=body)
+
+    def test_datasource(self, code: str) -> dict:
+        return self.request("POST", f"/datasources/{code}:test")
+
+    def sync_datasource(self, code: str, dry_run: bool = False) -> dict:
+        return self.request("POST", f"/datasources/{code}:sync", params={"dry_run": dry_run})
+
+    def datasource_health(self, code: str) -> dict:
+        return self.request("GET", f"/datasources/{code}/health")
+
+    def import_bindings(self, manifest: dict | str, dry_run: bool = False) -> dict:
+        """導入映射清單：dict（JSON）或 YAML 文本。出錯時拋 SemNexusError(422)。"""
+        params = {"dry_run": dry_run}
+        if isinstance(manifest, str):
+            return self.request(
+                "POST",
+                "/bindings:import",
+                params=params,
+                content=manifest.encode(),
+                headers={"Content-Type": "application/yaml"},
+            )
+        return self.request("POST", "/bindings:import", params=params, json=manifest)

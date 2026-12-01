@@ -1,0 +1,209 @@
+// SemNexus 智能語義引擎（Python）對平台核心（目前 Python，後續 Go）提供的 gRPC 契約。
+//
+// 約定：
+// - 引擎是無狀態計算服務：不寫平台數據庫、不做權限判斷。
+// - 詞典由引擎按 lexicon_version 緩存；請求攜帶核心當前的詞典版本，引擎發現落後時
+//   調用核心的內部接口 GET /internal/v1/lexicon 拉取已發布術語與別名快照。
+// - 所有 span（start / end）都是原文中的字符偏移（Unicode code point，左閉右開）；
+//   引擎的文本歸一化保證與原文等長，因此偏移可直接用於原文。
+// - id 為 0 表示「無」（proto3 標量沒有 null）。
+syntax = "proto3";
+
+package semnexus.engine.v1;
+
+option go_package = "github.com/cjw331819353-ux/SemNexus/gen/semnexus_proto/engine/v1;enginev1";
+
+service EngineService {
+  // 文本分析：歸一化文本（繁→簡、全角→半角、小寫）、檢索分詞、拼音。
+  // 索引寫入與查詢都必須經由此接口分詞，保證 BM25 兩端一致。
+  rpc Analyze(AnalyzeRequest) returns (AnalyzeResponse);
+
+  // 批量向量化。輸入應為 Analyze 返回的 normalized 文本。
+  rpc Embed(EmbedRequest) returns (EmbedResponse);
+
+  // 詞典召回通道：整句精確 → 整句拼音 → 句內最長匹配。
+  rpc DictSearch(DictSearchRequest) returns (DictSearchResponse);
+
+  // 歸一化第一階段：時間規則 + 詞典最長匹配 + 拼音容錯；
+  // 返回實體候選（未打分）以及需要核心做混合召回的兜底片段。
+  rpc Extract(ExtractRequest) returns (ExtractResponse);
+
+  // 歸一化第二階段：合併核心返回的混合召回結果，按上下文消歧打分，給出 accepted / needs_confirmation。
+  rpc Rank(RankRequest) returns (RankResponse);
+
+  // 重排（當前為直通實現，P1 接入 bge-reranker）。
+  rpc Rerank(RerankRequest) returns (RerankResponse);
+
+  // 引擎狀態：版本、詞典版本、向量模型與維度。不觸發詞典拉取，可用作健康檢查。
+  rpc Status(StatusRequest) returns (StatusResponse);
+}
+
+// ---------------- Analyze ----------------
+message AnalyzeRequest {
+  repeated string texts = 1;
+  // 分詞依賴詞典中的業務詞；< 0 表示調用方只需要歸一化 / 拼音，不必等待詞典
+  int64 lexicon_version = 2;
+  bool with_pinyin = 3;
+}
+
+message Analysis {
+  string text = 1;        // 原文
+  string normalized = 2;  // 與原文等長
+  repeated string tokens = 3;
+  string pinyin = 4;      // 僅 with_pinyin 且含中文時有值
+  bool has_cjk = 5;
+}
+
+message AnalyzeResponse {
+  repeated Analysis items = 1;
+  int64 lexicon_version = 2;  // 實際使用的詞典版本
+}
+
+// ---------------- Embed ----------------
+message EmbedRequest {
+  repeated string texts = 1;
+}
+
+message Vector {
+  repeated float values = 1;
+}
+
+message EmbedResponse {
+  repeated Vector vectors = 1;
+  string model = 2;
+  int32 dim = 3;
+}
+
+// ---------------- DictSearch ----------------
+message TermFilter {
+  bool has_domain_filter = 1;     // false = 不按業務域過濾
+  repeated int64 domain_ids = 2;
+  string subject_path = 3;        // 匹配整棵子樹；空 = 不過濾
+  repeated string term_types = 4;
+}
+
+message DictSearchRequest {
+  string query = 1;  // 原始查詢，引擎內部歸一化
+  TermFilter filter = 2;
+  int32 limit = 3;
+  int64 lexicon_version = 4;
+}
+
+message DocHit {
+  int64 term_id = 1;
+  double score = 2;
+  string doc_kind = 3;  // alias | term_name
+  string text = 4;
+}
+
+message DictSearchResponse {
+  repeated DocHit hits = 1;
+}
+
+// ---------------- Extract / Rank ----------------
+message Candidate {
+  int64 term_id = 1;
+  string method = 2;          // term_name | alias_exact | fuzzy | hybrid
+  int64 term_domain_id = 3;
+  bool has_base = 4;          // hybrid 候選由檢索分數給出基礎分
+  double base = 5;
+  int64 scope_domain_id = 6;  // 0 = 全局別名
+  double weight = 7;
+  double score = 8;           // Rank 之後才有值
+}
+
+message RuleMatch {
+  string code = 1;   // 如 time.last_month
+  string name = 2;   // 如 上月
+  string start = 3;  // ISO 日期
+  string end = 4;
+  string grain = 5;  // day | week | month | quarter | year
+}
+
+message Entity {
+  int32 start = 1;
+  int32 end = 2;
+  string text = 3;  // 原文片段
+  string method = 4;
+  repeated Candidate candidates = 5;
+  RuleMatch rule = 6;  // 僅規則實體
+  string status = 7;   // accepted | needs_confirmation（Rank 之後）
+  double confidence = 8;
+}
+
+message Span {
+  int32 start = 1;
+  int32 end = 2;
+  string text = 3;        // 原文片段
+  string normalized = 4;  // 歸一化片段，用於檢索
+}
+
+message ExtractRequest {
+  string text = 1;
+  string today = 2;  // ISO 日期，相對時間的基準
+  int64 lexicon_version = 3;
+}
+
+message ExtractResponse {
+  string normalized = 1;
+  repeated Entity entities = 2;  // 候選未打分
+  repeated Span fallback = 3;    // 需要核心做混合召回的片段（已按預算截斷）
+  repeated Span unmatched = 4;   // 超出預算、直接記為未識別的片段
+}
+
+message HybridHit {
+  int64 term_id = 1;
+  double score = 2;   // 融合後的 [0,1] 分數
+  bool lexical = 3;   // 是否有字面通道（詞典 / BM25）命中
+  bool has_vector_sim = 4;
+  double vector_sim = 5;
+}
+
+message FallbackResult {
+  Span span = 1;
+  repeated HybridHit hits = 2;  // 按分數降序，建議不超過 5 個
+}
+
+message RankRequest {
+  repeated Entity entities = 1;               // Extract 返回的實體
+  repeated FallbackResult fallback_results = 2;
+  repeated int64 request_domain_ids = 3;
+  int64 lexicon_version = 4;
+}
+
+message RankResponse {
+  repeated Entity entities = 1;  // 按 start 排序，候選已打分
+  repeated Span unmatched = 2;   // 兜底片段中沒有可靠命中的
+}
+
+// ---------------- Rerank ----------------
+message RerankDoc {
+  int64 id = 1;
+  string text = 2;
+}
+
+message RerankRequest {
+  string query = 1;
+  repeated RerankDoc docs = 2;
+}
+
+message RerankScore {
+  int64 id = 1;
+  double score = 2;
+}
+
+message RerankResponse {
+  repeated RerankScore scores = 1;  // 按分數降序
+  string model = 2;
+}
+
+// ---------------- Status ----------------
+message StatusRequest {}
+
+message StatusResponse {
+  string version = 1;
+  int64 lexicon_version = 2;  // -1 = 尚未加載
+  int32 lexicon_size = 3;
+  string embedding_model = 4;
+  int32 embedding_dim = 5;
+}

@@ -31,7 +31,11 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | 別名 | GET/POST | `/terms/{id}/aliases` | 含作用域、類型、權重 |
 | | DELETE | `/alias-bindings/{id}` | |
 | 綁定 | GET/POST | `/terms/{id}/field-bindings`、`/terms/{id}/value-mappings` | |
-| 數據集 | GET/POST | `/datasets`、`/datasets/{id}/fields` | 支持從數據目錄同步 |
+| 數據集 | GET/POST | `/datasets?source=&kind=`、`/datasets/{ref}`、`/datasets/{id}/fields` | `ref` 形如 `source:schema.table` / `source:operationId` |
+| 數據源 | GET/POST/PATCH/DELETE | `/datasources`、`/datasources/{code}` | SQL / OpenAPI，憑據只存引用 |
+| | POST | `/datasources/{code}:test`、`:sync?dry_run=` | 連通性測試、元數據同步 |
+| | GET | `/datasources/{code}/sync-runs`、`/health` | 同步記錄、失效綁定 |
+| 映射清單 | POST | `/bindings:import?dry_run=` | YAML / JSON 批量導入術語 → 字段映射，詳見 [08](08-data-binding.md) |
 | 導入導出 | POST | `/import`（Excel/CSV）、GET `/export` | |
 | 建議審核 | GET | `/suggestions?status=pending` | |
 | | POST | `/suggestions/{id}:accept` / `:reject` | |
@@ -71,6 +75,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | `overview` | SemNexus 是什麼、5 條必須遵守的規則、工具地圖、主題索引 |
 | `normalize` | 業務問題歸一化流程、按 status 處理結果、返回結構、示例 |
 | `sql` | 寫 SQL 的口徑約束、值映射 → WHERE 的轉換表、環比同比、SQL 約定 |
+| `api` | 用 API 綁定組裝接口調用：參數填充、時間參數、按 json_path 讀取響應 |
 | `lookup` | 解釋術語的檢索方法與回答格式 |
 | `curation` | 詞庫整理流程、導入 CSV 模板 |
 | `parameters` | 所有參數的取值與來源、置信度 / 得分含義、錯誤碼處理 |
@@ -96,7 +101,8 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | `search_terms` | 讀 | 混合檢索 |
 | `resolve_terms` | 讀 | 批量詞語解析 |
 | `get_term` | 讀 | 術語完整上下文 |
-| `get_field_mapping` | 讀 | 寫 SQL 用的綁定 |
+| `get_field_mapping` | 讀 | 寫 SQL / 調 API 用的綁定（帶 `kind`，API 另帶 location / json_path / method / path） |
+| `get_dataset` | 讀 | 表結構或 API 的方法、路徑、參數與響應字段 |
 | `extract_glossary_candidates` | 讀 | 長文本挖掘未登記黑話，並給出最相近的已有術語（編排多次 normalize + search） |
 | `submit_feedback` | 寫（低風險） | 用戶確認 / 糾正 |
 | `suggest_alias` | 寫（進審核） | 只產生待審建議，不直接生效 |
@@ -119,6 +125,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 |--------|------|------|
 | `answer_business_question` | question, domain | 問題 + `normalize` 指南 |
 | `write_sql` | question, domain, dataset | 問題 + `normalize` + `sql` 指南 |
+| `query_via_api` | question, domain | 問題 + `normalize` + `api` 指南 |
 | `explain_term` | term, domain | `lookup` 指南 |
 | `curate_glossary` | source_description, domain | `curation` 指南 |
 | `clarify_ambiguity` | entity_text, candidates | 歧義澄清話術 |

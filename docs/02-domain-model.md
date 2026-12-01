@@ -24,7 +24,8 @@ erDiagram
 | **術語** Term | 標準概念（唯一的「正式說法」），帶定義、類型、負責人 | 「成交總額」「高價值客戶」 |
 | **別名** Alias | 黑話、縮寫、口語、英文、錯別字等非正式說法 | 「GMV」「大客」「流水」 |
 | **別名綁定** AliasBinding | 別名 → 術語的多對多映射，**帶作用域與權重** | 「大客」在電商域 → 高價值客戶；在 B2B 域 → 大客戶（KA） |
-| **數據集 / 字段** Dataset / DatasetField | 數據資產元數據（可從數據目錄同步） | `dws_trade_d.gmv_amt` |
+| **數據源** DataSource | 物理數據源（SQL 庫 / OpenAPI），只存配置與憑據引用，見 [08](08-data-binding.md) | `demo_dw`、`trade_api` |
+| **數據集 / 字段** Dataset / DatasetField | 表、視圖或 API 接口；字段為列或 API 參數 / 響應字段（`location` 區分），由數據源同步或手工登記 | `demo_dw:dw.dws_trade_d.gmv_amt`、`trade_api:getTradeStats.response.data.gmv` |
 | **字段綁定** FieldBinding | 術語 → 字段（指標 / 維度），可帶表達式與過濾 | 成交總額 → `SUM(gmv_amt)` where `order_status<>'CANCEL'` |
 | **值映射** ValueMapping | 術語（或別名）→ 某字段的具體枚舉值 | 「白金卡」→ `card_level='P'`；「大客」→ `customer_level IN ('VIP3','VIP4')` |
 | **術語關係** TermRelation | 上下位、相關、反義、替代（廢棄術語指向新術語） | 「淨利潤」is_a「利潤」 |
@@ -162,6 +163,8 @@ CREATE TABLE term_relation (
   PRIMARY KEY (from_term_id, to_term_id, rel_type)
 );
 ```
+
+> 數據綁定層新增的表與字段（`data_source`、`sync_run`，`dataset` / `dataset_field` 的 kind、location、json_path、sync_state 等）見 [08-data-binding.md](08-data-binding.md) 第 2 節。
 
 ### 檢索與運營輔助表
 

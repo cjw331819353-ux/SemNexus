@@ -66,6 +66,7 @@ ALL_TOOLS = {
     "resolve_terms",
     "get_term",
     "get_field_mapping",
+    "get_dataset",
     "submit_feedback",
     "suggest_alias",
     "extract_glossary_candidates",
@@ -169,3 +170,113 @@ async def test_extract_glossary_candidates(make_server):
     c = data["candidates"][0]
     assert (c["text"], c["count"]) == ("动销", 2)
     assert c["nearest"]["name"] == "动销率"
+
+
+async def test_api_binding_shaping_and_get_dataset(make_server):
+    target = {
+        "dataset": "getTradeStats",
+        "dataset_ref": "trade_api:getTradeStats",
+        "data_source": "trade_api",
+        "dataset_kind": "api",
+        "field": "response.data.gmv",
+        "location": "response",
+        "json_path": "$.data.gmv",
+        "data_type": "number",
+        "api": {"method": "GET", "path": "/v1/trade/stats"},
+    }
+    table = {
+        **target,
+        "dataset": "dw.t",
+        "dataset_ref": "dw_pg:dw.t",
+        "dataset_kind": "table",
+        "field": "gmv_amt",
+        "location": "column",
+        "json_path": None,
+        "api": None,
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/bindings/lookup"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "term_id": 1,
+                        "value_mappings": [],
+                        "field_bindings": [
+                            {
+                                **target,
+                                "id": 1,
+                                "term_id": 1,
+                                "role": "metric",
+                                "expression": None,
+                                "filter": None,
+                                "is_primary": False,
+                            },
+                            {
+                                **table,
+                                "id": 2,
+                                "term_id": 1,
+                                "role": "metric",
+                                "expression": "SUM(gmv_amt)",
+                                "filter": None,
+                                "is_primary": True,
+                            },
+                        ],
+                    }
+                ],
+            )
+        if "/datasets/" in req.url.path:
+            assert req.url.params["include_missing"] == "false"
+            return httpx.Response(
+                200,
+                json={
+                    "id": 1,
+                    "ref": "trade_api:getTradeStats",
+                    "name": "getTradeStats",
+                    "kind": "api",
+                    "data_source": "trade_api",
+                    "source": None,
+                    "description": "交易统计",
+                    "domain": None,
+                    "sync_state": "active",
+                    "props": {"method": "GET", "path": "/v1/trade/stats", "base_url": "https://x"},
+                    "fields": [
+                        {
+                            "id": 1,
+                            "name": "query.start_date",
+                            "data_type": "string(date)",
+                            "description": None,
+                            "location": "query",
+                            "json_path": None,
+                            "required": True,
+                            "props": {},
+                            "sync_state": "active",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404, json={"detail": "x"})
+
+    mcp, _ = make_server(handler)
+    rows = data_of(await mcp.call_tool("get_field_mapping", {"term_ids": [1]}))
+    rows = rows["result"] if isinstance(rows, dict) else rows
+    api_b, table_b = rows[0]["field_bindings"]
+    assert api_b == {
+        "dataset": "trade_api:getTradeStats",
+        "field": "response.data.gmv",
+        "kind": "api",
+        "location": "response",
+        "json_path": "$.data.gmv",
+        "api": {"method": "GET", "path": "/v1/trade/stats"},
+        "role": "metric",
+    }
+    assert "location" not in table_b and table_b["kind"] == "table"
+    ds = data_of(await mcp.call_tool("get_dataset", {"dataset": "trade_api:getTradeStats"}))
+    assert ds["api"]["method"] == "GET"
+    assert ds["fields"][0] == {
+        "name": "query.start_date",
+        "type": "string(date)",
+        "location": "query",
+        "required": True,
+    }

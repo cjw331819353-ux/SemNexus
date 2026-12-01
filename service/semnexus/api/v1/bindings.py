@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from semnexus.api.deps import commit, get_db, require
@@ -20,8 +20,13 @@ router = APIRouter(tags=["數據集 / 綁定"])
 
 
 @router.get("/datasets", response_model=list[DatasetOut])
-def list_datasets(db: Session = Depends(get_db), _: Principal = Depends(require("reader"))):
-    return [svc.dataset_out(db, d) for d in svc.list_datasets(db)]
+def list_datasets(
+    source: str | None = Query(None, description="按數據源 code 過濾"),
+    kind: str | None = Query(None, description="table / view / api"),
+    db: Session = Depends(get_db),
+    _: Principal = Depends(require("reader")),
+):
+    return [svc.dataset_out(db, d) for d in svc.list_datasets(db, source, kind)]
 
 
 @router.post("/datasets", response_model=DatasetOut, status_code=status.HTTP_201_CREATED)
@@ -34,8 +39,14 @@ def create_dataset(
 
 
 @router.get("/datasets/{ref}", response_model=DatasetOut)
-def get_dataset(ref: str, db: Session = Depends(get_db), _: Principal = Depends(require("reader"))):
-    return svc.dataset_out(db, svc.resolve_dataset(db, ref))
+def get_dataset(
+    ref: str,
+    include_missing: bool = Query(True, description="是否包含已在源中消失的字段"),
+    db: Session = Depends(get_db),
+    _: Principal = Depends(require("reader")),
+):
+    """ref：id、source:schema.table、schema.table、table，API 用 source:operationId。"""
+    return svc.dataset_out(db, svc.resolve_dataset(db, ref), include_missing)
 
 
 @router.post("/datasets/{dataset_id:int}/fields", response_model=DatasetOut)
@@ -54,7 +65,7 @@ def add_fields(
 def list_field_bindings(
     term_id: int, db: Session = Depends(get_db), _: Principal = Depends(require("reader"))
 ):
-    return svc.load_bindings(db, [term_id])[term_id].field_bindings
+    return svc.load_bindings(db, [term_id], include_stale=True)[term_id].field_bindings
 
 
 @router.post(
@@ -85,7 +96,7 @@ def delete_field_binding(
 def list_value_mappings(
     term_id: int, db: Session = Depends(get_db), _: Principal = Depends(require("reader"))
 ):
-    return svc.load_bindings(db, [term_id])[term_id].value_mappings
+    return svc.load_bindings(db, [term_id], include_stale=True)[term_id].value_mappings
 
 
 @router.post(

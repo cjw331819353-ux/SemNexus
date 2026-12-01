@@ -1,10 +1,26 @@
-"""寫入演示數據（冪等）：公共 / 電商 / B2B 三個業務域、若干術語、黑話、數據集與綁定。
+"""寫入演示數據（冪等），完整走一遍數據綁定流程：
 
-    SEMNEXUS_BASE_URL=http://localhost:8000/api/v1 SEMNEXUS_API_KEY=dev-admin-key \
-        uv run python scripts/seed_demo.py
+1. 業務域 / 主題域 / 術語 / 黑話
+2. 在平台庫中建演示「數倉」schema（dw、crm），註冊為 SQL 數據源 demo_dw 並同步表結構
+3. 註冊 OpenAPI 數據源 trade_api（內聯 scripts/demo/trade_api.yaml）並同步接口
+4. 導入映射清單 scripts/demo/bindings.yaml（術語 → 表字段 / API 字段）
+
+    make seed
+    # 或：SEMNEXUS_BASE_URL=... SEMNEXUS_API_KEY=dev-admin-key SEMNEXUS_DATABASE_URL=... \
+    #     uv run python scripts/seed_demo.py
+
+步驟 2 需要 SEMNEXUS_DATABASE_URL（建演示 schema），service 進程需要環境變量
+SEMNEXUS_DS_DEMO_DW_URL（數據源憑據），docker-compose 已配置。
 """
 
+import os
+from pathlib import Path
+
+import yaml
+
 from semnexus_client import SemNexusClient, SemNexusError
+
+DEMO = Path(__file__).parent / "demo"
 
 
 def ignore_conflict(fn, *a, **kw):
@@ -28,40 +44,6 @@ SUBJECTS = [
     ("ecommerce", "member", "会员", "user"),
     ("b2b", "sales", "销售", None),
 ]
-DATASETS = [
-    {
-        "schema_name": "dw",
-        "table_name": "dws_trade_d",
-        "source": "hive",
-        "domain": "ecommerce",
-        "description": "交易日汇总",
-        "fields": [
-            {"name": "dt"},
-            {"name": "gmv_amt"},
-            {"name": "pay_amt"},
-            {"name": "refund_amt"},
-            {"name": "order_status"},
-            {"name": "new_user_cnt"},
-            {"name": "cost_amt"},
-        ],
-    },
-    {
-        "schema_name": "dw",
-        "table_name": "dim_customer",
-        "source": "hive",
-        "domain": "ecommerce",
-        "description": "客户维表",
-        "fields": [{"name": "customer_id"}, {"name": "customer_level"}],
-    },
-    {
-        "schema_name": "crm",
-        "table_name": "account",
-        "source": "mysql",
-        "domain": "b2b",
-        "description": "B2B 客户",
-        "fields": [{"name": "account_id"}, {"name": "account_tier"}],
-    },
-]
 TERMS = [
     dict(
         domain="ecommerce",
@@ -77,14 +59,6 @@ TERMS = [
             {"text": "成交额", "alias_type": "synonym"},
             {"text": "盘子", "alias_type": "slang"},
         ],
-        _fb=dict(
-            dataset="dw.dws_trade_d",
-            field="gmv_amt",
-            role="metric",
-            expression="SUM(gmv_amt)",
-            filter="order_status <> 'CANCEL'",
-            is_primary=True,
-        ),
     ),
     dict(
         domain="ecommerce",
@@ -98,13 +72,6 @@ TERMS = [
             {"text": "卖了多少钱", "alias_type": "colloquial"},
             {"text": "营收", "alias_type": "synonym"},
         ],
-        _fb=dict(
-            dataset="dw.dws_trade_d",
-            field="pay_amt",
-            role="metric",
-            expression="SUM(pay_amt) - SUM(refund_amt)",
-            is_primary=True,
-        ),
     ),
     dict(
         domain="ecommerce",
@@ -114,12 +81,6 @@ TERMS = [
         term_type="metric",
         definition="销售额减去商品成本",
         aliases=[{"text": "毛利额"}],
-        _fb=dict(
-            dataset="dw.dws_trade_d",
-            field="cost_amt",
-            role="metric",
-            expression="SUM(pay_amt) - SUM(refund_amt) - SUM(cost_amt)",
-        ),
     ),
     dict(
         domain="ecommerce",
@@ -133,12 +94,6 @@ TERMS = [
             {"text": "高净值", "alias_type": "slang"},
             {"text": "金主", "alias_type": "slang"},
         ],
-        _vm=dict(
-            dataset="dw.dim_customer",
-            field="customer_level",
-            operator="in",
-            values=["VIP3", "VIP4"],
-        ),
     ),
     dict(
         domain="ecommerce",
@@ -148,12 +103,6 @@ TERMS = [
         term_type="metric",
         definition="统计周期内首次注册的用户数",
         aliases=[{"text": "拉新", "alias_type": "slang"}, {"text": "新客", "alias_type": "slang"}],
-        _fb=dict(
-            dataset="dw.dws_trade_d",
-            field="new_user_cnt",
-            role="metric",
-            expression="SUM(new_user_cnt)",
-        ),
     ),
     dict(
         domain="b2b",
@@ -164,7 +113,6 @@ TERMS = [
         term_type="dim_value",
         definition="年合同额 500 万以上的企业客户",
         aliases=[{"text": "大客", "scope_domain": "b2b"}, {"text": "KA", "alias_type": "abbr"}],
-        _vm=dict(dataset="crm.account", field="account_tier", operator="eq", values=["KA"]),
     ),
     dict(
         domain="common",
@@ -195,21 +143,59 @@ def main() -> None:
             ignore_conflict(c.create_domain, code, name, description=desc)
         for d, code, name, parent in SUBJECTS:
             ignore_conflict(c.create_subject, d, code, name, parent)
-        for ds in DATASETS:
-            ignore_conflict(c.create_dataset, **ds)
         for t in TERMS:
-            t = dict(t)
-            fb, vm = t.pop("_fb", None), t.pop("_vm", None)
             created = ignore_conflict(c.create_term, **t)
             if created is None:
-                print(f"skip  {t['domain']}/{t['code']}（已存在）")
+                print(f"skip  term {t['domain']}/{t['code']}（已存在）")
                 continue
-            if fb:
-                c.add_field_binding(created["id"], **fb)
-            if vm:
-                c.add_value_mapping(created["id"], **vm)
             c.publish(created["id"])
-            print(f"ok    {t['domain']}/{t['code']} → #{created['id']}")
+            print(f"ok    term {t['domain']}/{t['code']} → #{created['id']}")
+
+        ensure_demo_warehouse()
+        ignore_conflict(
+            c.create_datasource,
+            code="demo_dw",
+            name="演示数仓（PostgreSQL）",
+            kind="sql",
+            domain="ecommerce",
+            credential_ref="env:SEMNEXUS_DS_DEMO_DW_URL",
+            config={"schemas": ["dw", "crm"]},
+            sync_interval_minutes=60,
+        )
+        spec = yaml.safe_load((DEMO / "trade_api.yaml").read_text(encoding="utf-8"))
+        ignore_conflict(
+            c.create_datasource,
+            code="trade_api",
+            name="交易服务 API",
+            kind="openapi",
+            domain="ecommerce",
+            config={"spec": spec},
+        )
+        for code in ("demo_dw", "trade_api"):
+            run = c.sync_datasource(code)
+            st = run["stats"]
+            print(
+                f"sync  {code}: {run['status']} 数据集 {st.get('datasets_total')}，"
+                f"新增字段 {st.get('fields_added')}"
+                + (f"，错误：{run['error']}" if run["error"] else "")
+            )
+
+        res = c.import_bindings((DEMO / "bindings.yaml").read_text(encoding="utf-8"))
+        print(f"bind  新增 {res['created']}，更新 {res['updated']}，未变 {res['unchanged']}")
+
+
+def ensure_demo_warehouse() -> None:
+    url = os.environ.get("SEMNEXUS_DATABASE_URL")
+    if not url:
+        print("skip  演示数仓 schema（未设置 SEMNEXUS_DATABASE_URL）")
+        return
+    from sqlalchemy import create_engine
+
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql((DEMO / "dw_schema.sql").read_text(encoding="utf-8"))
+    engine.dispose()
+    print("ok    演示数仓 schema dw / crm")
 
 
 if __name__ == "__main__":

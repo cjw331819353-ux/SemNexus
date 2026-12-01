@@ -15,17 +15,17 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Shanghai"
     common_domain_code: str = "common"
 
-    # Embedding
-    embedding_provider: str = "hash"  # hash | openai
-    embedding_model: str = "bge-m3"
+    # 智能語義引擎（gRPC）與內部接口
+    engine_addr: str = "localhost:50051"
+    engine_timeout: float = 10.0
+    internal_token: str = ""  # 引擎調用 /internal/v1/* 時攜帶；為空則內部接口關閉
+
+    # 向量維度：決定 search_doc.embedding 的列類型（遷移時使用），必須與引擎的模型一致
     embedding_dim: int = 1024
-    embedding_base_url: str | None = None
-    embedding_api_key: str | None = None
-    embedding_timeout: float = 10.0
 
     # 索引
     index_sync: bool = True
-    lexicon_refresh_seconds: float = 2.0
+    lexicon_refresh_seconds: float = 2.0  # 核心緩存詞典版本號的時長
     vector_iterative_scan: bool = True
 
     # 檢索與融合
@@ -35,13 +35,6 @@ class Settings(BaseSettings):
     weight_vector: float = 1.0
     per_channel_k: int = 50
     common_domain_boost: float = 0.9
-
-    # 歸一化
-    auto_accept_threshold: float = 0.85
-    auto_accept_margin: float = 0.15
-    hybrid_min_score: float = 0.5
-    vector_min_sim: float = 0.6
-    max_hybrid_spans: int = 5
 
     @property
     def api_key_map(self) -> dict[str, tuple[str, str]]:

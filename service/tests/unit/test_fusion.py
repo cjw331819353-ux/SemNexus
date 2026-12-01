@@ -1,5 +1,4 @@
-from semnexus.retrieval.base import DocHit, PreparedQuery, SearchFilter
-from semnexus.retrieval.dict_retriever import DictRetriever
+from semnexus.retrieval.base import DocHit
 from semnexus.retrieval.fusion import rrf_fuse
 
 
@@ -28,21 +27,6 @@ def test_boost():
     res = {"bm25": [h(1, "bm25"), h(2, "bm25")]}
     fused = rrf_fuse(res, {"bm25": 1.0}, boosts={1: 0.5})
     assert fused[0].term_id == 2
-
-
-def test_dict_retriever_filters_domain(lexicon):
-    r = DictRetriever(lexicon)
-    q = PreparedQuery("大客", "大客", ["大客"])
-    all_hits = r.retrieve(None, q, SearchFilter(), 10)
-    assert {x.term_id for x in all_hits} == {11, 12}
-    only_b2b = r.retrieve(None, q, SearchFilter(domain_ids=[1, 3]), 10)
-    assert [x.term_id for x in only_b2b] == [12]
-
-
-def test_dict_retriever_inner_match(lexicon):
-    q = PreparedQuery("大客gmv", "大客gmv", [])
-    ids = [x.term_id for x in DictRetriever(lexicon).retrieve(None, q, SearchFilter(), 10)]
-    assert 10 in ids and 11 in ids
 
 
 def test_calibrate_vector_only_hits():

@@ -5,17 +5,20 @@ x-app: &app
     context: ..
     dockerfile: deploy/docker/python.Dockerfile
   image: semnexus:dev
+  # 平台核心（service / worker）的環境：數據庫、鑑權、引擎地址
   environment: &app-env
     SEMNEXUS_DATABASE_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
-    SEMNEXUS_API_KEYS: dev-admin-key:admin:dev-admin,dev-reader-key:reader:dev-reader
-    SEMNEXUS_EMBEDDING_PROVIDER: ${SEMNEXUS_EMBEDDING_PROVIDER:-hash}
-    SEMNEXUS_EMBEDDING_MODEL: ${SEMNEXUS_EMBEDDING_MODEL:-bge-m3}
+    SEMNEXUS_API_KEYS: &api-keys dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader
     SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
-    SEMNEXUS_EMBEDDING_BASE_URL: ${SEMNEXUS_EMBEDDING_BASE_URL:-}
-    SEMNEXUS_EMBEDDING_API_KEY: ${SEMNEXUS_EMBEDDING_API_KEY:-}
     SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_INDEX_SYNC:-true}
+    SEMNEXUS_ENGINE_ADDR: engine:50051
+    SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
+    # 數據源憑據：平台只存引用 env:SEMNEXUS_DS_DEMO_DW_URL；這裡演示數倉就是平台庫本身
+    SEMNEXUS_DS_DEMO_DW_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
   depends_on:
     postgres:
+      condition: service_healthy
+    engine:
       condition: service_healthy
 
 services:
@@ -30,14 +33,35 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U semnexus"]
+      # 走 TCP 檢查：首次初始化期間的臨時實例只監聽 socket，用它判斷會誤報健康
+      test: ["CMD-SHELL", "pg_isready -U semnexus -h 127.0.0.1"]
       interval: 3s
       retries: 20
 
+  # 智能語義引擎（Python，gRPC）：無狀態，不連數據庫；詞典從 service 的內部接口拉取
+  engine:
+    image: semnexus:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/python.Dockerfile
+    command: semnexus-engine
+    environment:
+      SEMNEXUS_CORE_URL: http://service:8000
+      SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
+      SEMNEXUS_EMBEDDING_PROVIDER: ${SEMNEXUS_EMBEDDING_PROVIDER:-hash}
+      SEMNEXUS_EMBEDDING_MODEL: ${SEMNEXUS_EMBEDDING_MODEL:-bge-m3}
+      SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
+      SEMNEXUS_EMBEDDING_BASE_URL: ${SEMNEXUS_EMBEDDING_BASE_URL:-}
+      SEMNEXUS_EMBEDDING_API_KEY: ${SEMNEXUS_EMBEDDING_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; from semnexus_proto.engine.v1 import engine_pb2 as p, engine_pb2_grpc as g; g.EngineServiceStub(grpc.insecure_channel('localhost:50051')).Status(p.StatusRequest(), timeout=2)"]
+      interval: 5s
+      retries: 20
+
+  # Python 核心：負責數據庫遷移；M1 起只通過網關對外（未遷移到 Go 的接口仍由它處理）
   service:
     <<: *app
     command: sh -c "cd service && alembic upgrade head && semnexus-api"
-    ports: ["8000:8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 5s
@@ -50,18 +74,82 @@ services:
       service:
         condition: service_healthy
 
+  # Go 平台核心（M1：管理類接口）。與 Python 核心共用數據庫，表結構仍由 service 的 Alembic 遷移
+  core:
+    build:
+      context: ..
+      dockerfile: deploy/docker/go.Dockerfile
+    image: semnexus-core:dev
+    environment:
+      SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
+      SEMNEXUS_API_KEYS: *api-keys
+      SEMNEXUS_ENGINE_ADDR: engine:50051
+      SEMNEXUS_CORE_ADDR: ":8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 5s
+      retries: 20
+    depends_on:
+      service:
+        condition: service_healthy
+      engine:
+        condition: service_healthy
+
+  # API 網關：按路徑分流到 Go / Python 核心，對外統一入口 http://localhost:8000
+  gateway:
+    image: nginx:stable-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: ["8000:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 5s
+      retries: 20
+    depends_on:
+      service:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+
+  # 管理端：nginx 提供前端靜態資源，並把 /api、/docs 代理到網關
+  web:
+    build:
+      context: ../web
+    image: semnexus-web:dev
+    ports: ["8080:80"]
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+  # 前端開發模式（熱更新）：docker compose --profile dev up web-dev → http://localhost:5173
+  web-dev:
+    image: node:22-bookworm-slim
+    profiles: ["dev"]
+    working_dir: /web
+    command: sh -c "npm install --no-audit --no-fund && npm run dev"
+    environment:
+      VITE_API_TARGET: http://gateway
+    volumes:
+      - ../web:/web
+      - web-node-modules:/web/node_modules
+    ports: ["5173:5173"]
+    depends_on:
+      gateway:
+        condition: service_healthy
+
   # 遠程 MCP（Streamable HTTP）；本地 Agent 一般用 stdio，見 plugin/.mcp.json
   mcp:
     <<: *app
     profiles: ["mcp"]
     command: semnexus-mcp --transport streamable-http --host 0.0.0.0 --port 8001
     environment:
-      SEMNEXUS_BASE_URL: http://service:8000/api/v1
+      SEMNEXUS_BASE_URL: http://gateway/api/v1
       SEMNEXUS_API_KEY: dev-reader-key
     ports: ["8001:8001"]
     depends_on:
-      service:
+      gateway:
         condition: service_healthy
 
 volumes:
   pgdata:
+  web-node-modules:

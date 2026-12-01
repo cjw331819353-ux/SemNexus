@@ -33,6 +33,15 @@ def register(mcp: MCPServer) -> None:
         )
 
     @mcp.prompt()
+    def query_via_api(question: str, domain: str = "") -> str:
+        """通過 API 綁定回答業務數據問題（數據在接口而不是表裡時）。"""
+        return (
+            f"用戶需求：{question}\n{_domain_line(domain)}\n\n"
+            f"第一步按此指南歸一化：\n\n{render('normalize')}\n\n"
+            f"第二步按此指南組裝接口調用：\n\n{render('api')}"
+        )
+
+    @mcp.prompt()
     def explain_term(term: str, domain: str = "") -> str:
         """解釋某個業務詞語的含義與口徑。"""
         return f"要解釋的詞：{term}\n{_domain_line(domain)}\n\n{render('lookup')}"

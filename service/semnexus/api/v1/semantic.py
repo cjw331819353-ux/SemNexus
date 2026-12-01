@@ -3,10 +3,9 @@
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from semnexus.api.deps import commit, get_db, get_lexicon, require
+from semnexus.api.deps import commit, get_db, require
 from semnexus.app import feedback_service, normalize_service, search_service
 from semnexus.app.common import Principal
-from semnexus.nlp.lexicon import Lexicon
 from semnexus.schemas.search import (
     FeedbackIn,
     FeedbackOut,
@@ -27,10 +26,9 @@ router = APIRouter(tags=["語義服務"])
 def search(
     req: SearchRequest,
     db: Session = Depends(get_db),
-    lex: Lexicon = Depends(get_lexicon),
     p: Principal = Depends(require("reader")),
 ):
-    resp = search_service.search(db, lex, req, p)
+    resp = search_service.search(db, req, p)
     db.commit()
     return resp
 
@@ -39,10 +37,9 @@ def search(
 def normalize(
     req: NormalizeRequest,
     db: Session = Depends(get_db),
-    lex: Lexicon = Depends(get_lexicon),
     p: Principal = Depends(require("reader")),
 ):
-    resp = normalize_service.normalize(db, lex, req, p)
+    resp = normalize_service.normalize(db, req, p)
     db.commit()
     return resp
 
@@ -51,10 +48,9 @@ def normalize(
 def resolve(
     req: ResolveRequest,
     db: Session = Depends(get_db),
-    lex: Lexicon = Depends(get_lexicon),
     p: Principal = Depends(require("reader")),
 ):
-    resp = search_service.resolve(db, lex, req, p)
+    resp = search_service.resolve(db, req, p)
     db.commit()
     return resp
 
