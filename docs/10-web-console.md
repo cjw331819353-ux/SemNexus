@@ -7,7 +7,7 @@ React 18 + TypeScript + Vite + Ant Design 5。只通過同源的 `/api/v1` 訪�
 | 路徑 | 頁面 | 功能 | 權限 |
 |------|------|------|------|
 | `/` | 概覽 | 業務域、術語（已發布 / 待審 / 草稿）、待審建議、數據源、失效綁定的 KPI；數據源狀態卡片 | reader（建議數需 writer） |
-| `/playground` | 語義調試 | 歸一化：原文高亮（已採納 / 需確認 / 未識別）、實體卡片（置信度、時間範圍、表 / API 綁定、備選）；混合檢索：各召回通道排名與得分 | reader |
+| `/playground` | 語義調試 | 歸一化：原文高亮（已採納 / 需確認 / 未識別）、實體卡片（置信度、時間範圍、表 / API 綁定、備選）；混合檢索：各召回通道排名、得分及引擎停機時的降級提示 | reader |
 | `/terms` | 術語與黑話 | 按業務域 / 主題域 / 類型 / 狀態 / 名稱過濾；詳情抽屜：生命週期操作、別名增加與審核、數據綁定；新建術語 | reader / writer / reviewer |
 | `/domains` | 業務域 / 主題域 | 業務域卡片、主題域樹、在任意節點下新增子主題域、新建業務域 | writer / admin |
 | `/datasources` | 數據源 | 數據源卡片：測試連接、預演、同步；詳情抽屜：數據集與字段（含 API 參數 / 響應字段）、同步記錄、健康檢查；新建 SQL / OpenAPI 數據源 | reader / writer / admin |
@@ -33,7 +33,7 @@ make up          # 包含 web 容器：http://localhost:8080（nginx 提供靜�
 ```
 
 ```bash
-make web-dev     # 熱更新開發：http://localhost:5173（node 容器內運行 Vite，代理到 service）
+make web-dev     # 熱更新開發：http://localhost:5173（node 容器內運行 Vite，代理到 gateway）
 ```
 
 ```bash

@@ -214,6 +214,7 @@ _PARAMETERS = """\
 
 ## 置信度與得分
 - `confidence ≥ 0.85` 且與次優候選差距 ≥ 0.15 時服務端標記為 `accepted`，否則為 `needs_confirmation`。
+- `search_terms` 返回 `degraded=true` 時，結果只涵蓋字面及全文匹配。依 `hint` 用已知術語或別名查找，待引擎恢復後再確認語義相似的候選。
 - `search_terms` 的 `score` ∈ [0,1]，是混合檢索的相對分數；< 0.5 視為弱相關。
 - 時間表達式（`term.id` 為空、`code` 以 `time.` 開頭）是規則識別的，置信度固定 0.99。
 

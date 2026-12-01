@@ -145,6 +145,7 @@ async def test_extract_glossary_candidates(make_server):
             return httpx.Response(
                 200,
                 json={
+                    "degraded": True,
                     "query_id": "q",
                     "took_ms": 1,
                     "hits": [
@@ -170,6 +171,7 @@ async def test_extract_glossary_candidates(make_server):
     c = data["candidates"][0]
     assert (c["text"], c["count"]) == ("动销", 2)
     assert c["nearest"]["name"] == "动销率"
+    assert c["degraded"] and "別名" in c["hint"]
 
 
 async def test_api_binding_shaping_and_get_dataset(make_server):
@@ -280,3 +282,16 @@ async def test_api_binding_shaping_and_get_dataset(make_server):
         "location": "query",
         "required": True,
     }
+
+
+async def test_degraded_search(make_server):
+    """引擎離線時，MCP 保留可用結果和查詢 id，並提示只能以已知名稱或別名查找。"""
+
+    def handler(req):
+        """模擬網關回傳的字面搜尋響應。"""
+        return httpx.Response(200, json={"query_id": "q", "degraded": True, "hits": []})
+
+    mcp, _ = make_server(handler)
+    out = data_of(await mcp.call_tool("search_terms", {"query": "gmv"}))
+    assert out["degraded"] is True and out["query_id"] == "q" and out["hits"] == []
+    assert "別名" in out["hint"]

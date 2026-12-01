@@ -126,13 +126,14 @@ class HybridSearcher:
         return rrf_fuse(results, self.weights, self.rrf_k, boosts)
 ```
 
-已實現：`DictRetriever`、`PgBM25Retriever`、`PgVectorRetriever`、`rrf_fuse`；`Reranker` 目前是空實現（P1 接 `bge-reranker`）。三路目前串行執行，P1 改為並發。擴展：`OpenSearchRetriever`、`MilvusRetriever`。
+上例為 Python 基線。M2 的搜尋入口由 Go 編排，`internal/retrieval/` 執行 PostgreSQL 召回、加權 RRF 及純向量校準，詞典通道使用引擎的 `DictSearch`。`rerank=true` 會調用引擎的直通重排實作。引擎停機時，Go 改用字面與全文通道並在響應標記 `degraded: true`。
 
 ## 5. 評測體系
 
-- **標註集**：每個業務域整理 100~300 條真實查詢 → 期望術語（可多個），存於 `service/tests/eval/<domain>.jsonl`。
+- **M2 回歸評測**　`make eval` 比對 Python 與 Go 各自重建的索引和查詢結果。演示標註見 `tests/acceptance/search_cases.json`，Recall@5 和 Top-1 各允許一個百分點差異。實測數據見 [09 第 12 節](09-go-core-python-engine.md)。
+- **試點標註規劃**　每個業務域整理 100~300 條真實查詢 → 期望術語（可多個），存於 `service/tests/eval/<domain>.jsonl`。
 - **指標**：Recall@5、MRR@10、Top-1 準確率；歸一化另測實體級 Precision / Recall / F1 與「需確認比例」。
-- **流程**：`make eval` 一鍵跑全部通道組合（僅詞典、+BM25、+向量、+重排）輸出對比表；CI 中設回歸門檻（Recall@5 不得下降 > 2%）。
+- **後續試點流程**　按詞典、全文、向量及重排的組合比較各通道的貢獻，再將試點 Recall@5 的回歸門檻納入 CI。
 - **線上**：`query_log` + `feedback` 統計採納率，週報觀察未命中 Top 詞。
 
 ## 6. 擴容路徑

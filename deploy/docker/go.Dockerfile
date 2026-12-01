@@ -8,11 +8,11 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY gen ./gen
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="-s -w" -o /out/semnexus-core ./cmd/semnexus-core
+    go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
 
 FROM alpine:latest
 RUN adduser -D -H -u 10001 semnexus
-COPY --from=build /out/semnexus-core /usr/local/bin/semnexus-core
+COPY --from=build /out/ /usr/local/bin/
 USER semnexus
 EXPOSE 8080
 ENTRYPOINT ["semnexus-core"]

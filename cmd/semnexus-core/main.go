@@ -1,7 +1,7 @@
 // Command semnexus-core 是 SemNexus 的 Go 平台核心。
 //
-// M1 範圍：業務域 / 主題域、術語與生命週期、別名、建議審核、反饋（管理類接口）。
-// 其餘接口仍由 Python 核心提供，網關（deploy/gateway/nginx.conf）按路徑分流；兩者共用同一個數據庫。
+// 管理接口涵蓋業務域 / 主題域、術語與生命週期、別名、建議審核、反饋（管理類接口）。
+// M2 的搜尋、歸一化及重建接口也由 Go 編排。數據綁定接口仍由 Python 核心提供，網關（deploy/gateway/nginx.conf）按路徑分流；兩者共用同一個數據庫。
 package main
 
 import (
@@ -35,6 +35,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	lexiconPool, err := store.OpenLexiconPool(ctx, pool)
+	if err != nil {
+		slog.Error("create lexicon connection pool", "err", err)
+		os.Exit(1)
+	}
+	defer lexiconPool.Close()
 
 	eng, err := engine.New(cfg.EngineAddr, cfg.EngineTimeout)
 	if err != nil {
@@ -45,7 +51,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.NewServer(pool, &app.Service{Engine: eng}, cfg.APIKeys).Handler(),
+		Handler:           api.NewServer(pool, lexiconPool, &app.Service{Engine: eng, Config: cfg}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

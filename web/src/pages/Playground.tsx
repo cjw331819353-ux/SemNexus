@@ -1,5 +1,5 @@
 import { SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
-import { Button, Card, Empty, Input, InputNumber, Progress, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, Input, InputNumber, Progress, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useState } from "react";
 import { api } from "../api/client";
 import { errorText } from "../api/hooks";
@@ -238,6 +238,7 @@ function SearchPanel() {
         </Button>
       </div>
       {err && <ErrorAlert error={new Error(err)} />}
+      {res?.degraded && <Alert type="warning" showIcon message="語義引擎暫時無法使用，搜尋結果僅包含字面與全文匹配。" />}
       {res && (
         <Table<SearchHit>
           rowKey={(h) => String(h.term.id)}

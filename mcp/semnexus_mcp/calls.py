@@ -15,6 +15,7 @@ _HINTS = {
     403: "當前 API Key 權限不足，請告知用戶。",
     404: "參數取值不存在：先調用 list_domains 獲取正確的業務域 code / 主題域 path，數據集用 schema.table。",
     409: "重複或狀態衝突，按錯誤信息告知用戶即可，不要重試。",
+    503: "請稍後重試。語義引擎離線期間，可用 search_terms 查找已知名稱或別名。",
     422: "參數格式錯誤：調用 get_usage_guide(topic='parameters') 查看取值約定後重試。",
 }
 

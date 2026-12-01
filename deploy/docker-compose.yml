@@ -5,12 +5,12 @@ x-app: &app
     context: ..
     dockerfile: deploy/docker/python.Dockerfile
   image: semnexus:dev
-  # 平台核心（service / worker）的環境：數據庫、鑑權、引擎地址
+  # Python service 與數據源排程的環境：數據庫、鑑權、引擎地址
   environment: &app-env
     SEMNEXUS_DATABASE_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
     SEMNEXUS_API_KEYS: &api-keys dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader
     SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
-    SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_INDEX_SYNC:-true}
+    SEMNEXUS_INDEX_SYNC: "false"   # Python 寫入只入隊，由 Go worker 統一處理
     SEMNEXUS_ENGINE_ADDR: engine:50051
     SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
     # 數據源憑據：平台只存引用 env:SEMNEXUS_DS_DEMO_DW_URL；這裡演示數倉就是平台庫本身
@@ -18,7 +18,32 @@ x-app: &app
   depends_on:
     postgres:
       condition: service_healthy
-    engine:
+
+x-go: &go
+  image: semnexus-core:dev
+  build:
+    context: ..
+    dockerfile: deploy/docker/go.Dockerfile
+  environment:
+    SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
+    SEMNEXUS_API_KEYS: *api-keys
+    SEMNEXUS_ENGINE_ADDR: engine:50051
+    SEMNEXUS_CORE_ADDR: ":8080"
+    SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
+    SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
+    SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_INDEX_SYNC:-true}
+    SEMNEXUS_TIMEZONE: ${SEMNEXUS_TIMEZONE:-Asia/Shanghai}
+    SEMNEXUS_COMMON_DOMAIN_CODE: ${SEMNEXUS_COMMON_DOMAIN_CODE:-common}
+    SEMNEXUS_ENGINE_TIMEOUT: ${SEMNEXUS_ENGINE_TIMEOUT:-10}
+    SEMNEXUS_PER_CHANNEL_K: ${SEMNEXUS_PER_CHANNEL_K:-50}
+    SEMNEXUS_RRF_K: ${SEMNEXUS_RRF_K:-60}
+    SEMNEXUS_WEIGHT_DICT: ${SEMNEXUS_WEIGHT_DICT:-1.5}
+    SEMNEXUS_WEIGHT_BM25: ${SEMNEXUS_WEIGHT_BM25:-1}
+    SEMNEXUS_WEIGHT_VECTOR: ${SEMNEXUS_WEIGHT_VECTOR:-1}
+    SEMNEXUS_COMMON_DOMAIN_BOOST: ${SEMNEXUS_COMMON_DOMAIN_BOOST:-0.9}
+    SEMNEXUS_VECTOR_ITERATIVE_SCAN: ${SEMNEXUS_VECTOR_ITERATIVE_SCAN:-true}
+  depends_on:
+    service:
       condition: service_healthy
 
 services:
@@ -38,7 +63,7 @@ services:
       interval: 3s
       retries: 20
 
-  # 智能語義引擎（Python，gRPC）：無狀態，不連數據庫；詞典從 service 的內部接口拉取
+  # 智能語義引擎（Python，gRPC）：無狀態，不連數據庫；詞典從 Go 核心的內部接口拉取
   engine:
     image: semnexus:dev
     build:
@@ -46,7 +71,8 @@ services:
       dockerfile: deploy/docker/python.Dockerfile
     command: semnexus-engine
     environment:
-      SEMNEXUS_CORE_URL: http://service:8000
+      SEMNEXUS_CORE_URL: http://core:8080
+      SEMNEXUS_COMMON_DOMAIN_CODE: ${SEMNEXUS_COMMON_DOMAIN_CODE:-common}
       SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
       SEMNEXUS_EMBEDDING_PROVIDER: ${SEMNEXUS_EMBEDDING_PROVIDER:-hash}
       SEMNEXUS_EMBEDDING_MODEL: ${SEMNEXUS_EMBEDDING_MODEL:-bge-m3}
@@ -67,39 +93,31 @@ services:
       interval: 5s
       retries: 20
 
+  # Go 專職消費 outbox，數據源排程仍由 Python 連接器負責。
   worker:
+    <<: *go
+    entrypoint: ["semnexus-worker"]
+
+  sync:
     <<: *app
-    command: semnexus-worker
+    command: semnexus-sync --watch
     depends_on:
       service:
         condition: service_healthy
 
-  # Go 平台核心（M1：管理類接口）。與 Python 核心共用數據庫，表結構仍由 service 的 Alembic 遷移
+  # Go 平台核心與 Python 共用 Alembic 管理的表，啟動僅依賴資料庫遷移完成。
   core:
-    build:
-      context: ..
-      dockerfile: deploy/docker/go.Dockerfile
-    image: semnexus-core:dev
-    environment:
-      SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
-      SEMNEXUS_API_KEYS: *api-keys
-      SEMNEXUS_ENGINE_ADDR: engine:50051
-      SEMNEXUS_CORE_ADDR: ":8080"
+    <<: *go
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
       interval: 5s
       retries: 20
-    depends_on:
-      service:
-        condition: service_healthy
-      engine:
-        condition: service_healthy
 
   # API 網關：按路徑分流到 Go / Python 核心，對外統一入口 http://localhost:8000
   gateway:
     image: nginx:stable-alpine
     volumes:
-      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./gateway:/etc/nginx/conf.d:ro
     ports: ["8000:80"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]

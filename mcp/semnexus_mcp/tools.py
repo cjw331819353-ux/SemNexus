@@ -39,6 +39,7 @@ _SENTENCE_SPLIT = re.compile(r"[。！？!?\n；;]")
 def _extract_candidates(
     client: SemNexusClient, text: str, domain: str | None, min_count: int, max_segments: int
 ) -> dict:
+    """統計未識別詞，查找已有候選，並保留每筆搜尋的降級狀態。"""
     segments = [s.strip() for s in _SENTENCE_SPLIT.split(text) if len(s.strip()) >= 2]
     analyzed = segments[:max_segments]
     counts: Counter[str] = Counter()
@@ -52,7 +53,8 @@ def _extract_candidates(
     for word, n in counts.most_common(50):
         if n < min_count:
             continue
-        hits = client.search(word, domains=[domain] if domain else None, top_k=1)["hits"]
+        response = client.search(word, domains=[domain] if domain else None, top_k=1)
+        hits = response["hits"]
         nearest = None
         if hits:
             t = hits[0]["term"]
@@ -63,7 +65,13 @@ def _extract_candidates(
                 "score": hits[0]["score"],
             }
         candidates.append(
-            {"text": word, "count": n, "example": examples[word][:80], "nearest": nearest}
+            {
+                "text": word,
+                "count": n,
+                "example": examples[word][:80],
+                "nearest": nearest,
+                **shaping.search_status(response),
+            }
         )
     return {
         "segments_analyzed": len(analyzed),
@@ -152,6 +160,7 @@ def register(mcp: MCPServer) -> None:
         何時調用：解釋某個詞的含義 / 口徑；normalize_text 返回 unmatched 時找相近術語；比較兩個術語。
         返回：query_id、hits[]（id、code、name、type、domain、subject、definition、score、aliases、
         field_bindings、value_mappings）。score ∈ [0,1]，< 0.5 視為弱相關。
+        degraded=true 表示引擎暫時無法使用，請依 hint 用已知名稱或別名搜尋。
         下一步：需要完整信息時 get_term。回答格式見 get_usage_guide('lookup')。"""
         d = default_domain(domain)
         r = await call(

@@ -98,7 +98,18 @@ def normalize_result(r: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def search_status(r: dict[str, Any]) -> dict[str, Any]:
+    """向使用搜尋結果的每個工具傳遞當次查詢的降級標記與重試建議。"""
+    if r.get("degraded"):
+        return {
+            "degraded": True,
+            "hint": "語義引擎暫時無法使用，目前只比對字面和全文。請用已知術語或別名重試，語義相近但寫法不同的結果需在引擎恢復後確認。",
+        }
+    return {}
+
+
 def search_result(r: dict[str, Any]) -> dict[str, Any]:
+    """保留查詢識別碼及術語摘要，降級時提示 Agent 以精確名稱重試。"""
     hits = []
     for h in r.get("hits", []):
         hits.append(
@@ -113,7 +124,7 @@ def search_result(r: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         )
-    return {"query_id": r["query_id"], "hits": hits}
+    return {"query_id": r["query_id"], "hits": hits, **search_status(r)}
 
 
 def domains(ds: list[dict[str, Any]]) -> list[dict[str, Any]]:

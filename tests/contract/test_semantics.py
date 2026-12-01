@@ -262,3 +262,64 @@ def test_errors_are_problem_details(api, ids):
     assert body["status"] == 404 and body["title"] == "Not Found" and body["detail"]
     assert r.headers["content-type"].startswith("application/problem+json")
     assert api.reader.post(f"{V1}/search", json={"query": ""}).status_code == 422
+
+
+def test_semantic_options_and_errors(api, ids):
+    """核對語義入口的過濾、空集合、同步重建權限及校驗狀態碼。"""
+    dom = ids.code("options")
+    ok(api.admin.post(f"{V1}/domains", json={"code": dom, "name": "查詢選項"}), 201)
+    t = ok(
+        api.admin.post(
+            f"{V1}/terms",
+            json={
+                "code": "opt",
+                "domain": dom,
+                "name": "選項指標",
+                "term_type": "metric",
+            },
+        ),
+        201,
+    )
+    _publish(api, t["id"])
+
+    def lookup(**options):
+        """每次使用相同名稱及域，只改變要驗證的查詢選項。"""
+        return ok(
+            api.reader.post(f"{V1}/search", json={"query": "選項指標", "domains": [dom], **options})
+        )["hits"]
+
+    def indexed():
+        """等候三個通道都看見新的術語，並驗證已請求的空集合仍出現在響應內。"""
+        h = lookup(include=["bindings", "aliases", "explain"], rerank=True)[0]
+        assert {m["channel"] for m in h["matched"]} == {"dict", "bm25", "vector"}
+        assert h["aliases"] == h["field_bindings"] == h["value_mappings"] == []
+
+    eventually(indexed)
+    basic = lookup(include=[], top_k=1)[0]
+    assert set(basic) == {"term", "score"} and "subject" not in basic["term"]
+    assert all(h["term"]["type"] == "entity" for h in lookup(term_types=["entity"]))
+    for options in [
+        {"query": "x" * 513},
+        {"top_k": 0},
+        {"term_types": ["bad"]},
+        {"include": [None]},
+        {"rerank": None},
+    ]:
+        assert api.reader.post(f"{V1}/search", json={"query": "q", **options}).status_code == 422
+    assert api.reader.post(f"{V1}/resolve", json={"phrases": []}).status_code == 422
+    assert (
+        api.reader.post(f"{V1}/normalize", json={"text": "x", "today": "2026-02-30"}).status_code
+        == 422
+    )
+    assert api.reader.post(f"{V1}/admin/reindex").status_code == 403
+    for route, payload in [
+        ("search", {"query": "x"}),
+        ("normalize", {"text": "x"}),
+        ("resolve", {"phrases": ["x"]}),
+    ]:
+        assert (
+            api.reader.post(
+                f"{V1}/{route}", json={**payload, "dataset": ids.code("unknown")}
+            ).status_code
+            == 404
+        )

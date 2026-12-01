@@ -47,6 +47,7 @@ class SearchHit(BaseModel):
 
 
 class SearchResponse(BaseModel):
+    degraded: bool | None = Field(None, description="引擎不可用時為 true，僅含字面與全文召回")
     query_id: UUID
     hits: list[SearchHit]
     took_ms: int

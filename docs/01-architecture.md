@@ -73,10 +73,10 @@ flowchart TB
 - **選擇**：平台核心（REST、MCP、持久化、權限、數據源、檢索編排與融合）用 Go；分詞、繁簡、拼音、歸一化、消歧、向量、重排等智能語義計算留在 Python，作為無狀態 gRPC 引擎。
 - **理由**：Go 便於部署與長期維護，並發與資源可控；中文 NLP 與模型生態只有 Python 成熟，且算法迭代頻繁，獨立成引擎便於單獨擴容、發版。
 - **約束**：對外 REST / MCP 契約不變；以黑盒契約測試驗收，按路徑逐步切流。詳見 [09-go-core-python-engine.md](09-go-core-python-engine.md)。
-- **當前狀態**　M1 已完成。網關已將管理類接口切到 Go，語義查詢與數據綁定由 Python service 處理。`tests/contract/` 經同一個網關驗收。
+- **當前狀態**　M2 已完成。網關將管理及語義查詢送往 Go，Go worker 消費索引事件。Python 引擎提供語義計算，數據綁定與遷移由 Python service 處理。
 
 ### ADR-5：索引最終一致
-- 寫操作在同一事務內寫入業務表 + `outbox` 事件表；後台 Indexer 消費 outbox，計算 embedding、更新分詞、刷新 jieba 自定義詞典版本號（Redis），各實例按版本號熱加載。
+- 寫操作在同一事務內寫入業務表 + `outbox` 事件表；後台 Indexer 消費 outbox，計算 embedding、更新分詞、刷新 PostgreSQL 的 `lexicon_state` 版本號，各實例按版本號熱加載。
 - 一致性窗口目標 < 5 秒。
 
 ## 3. 核心數據流
@@ -101,7 +101,7 @@ sequenceDiagram
 ```
 
 ### 3.2 檢索（search）
-查詢 → 預處理 → 三路並行召回（詞典 / BM25 / 向量）→ RRF 融合 → 域過濾與加權 → （可選）重排 → 返回術語 + 定義 + 綁定。詳見 [04-hybrid-retrieval](04-hybrid-retrieval.md)。
+查詢 → 預處理 → 三路召回（詞典 / BM25 / 向量）→ RRF 融合 → 域過濾與加權 → （可選）重排 → 返回術語 + 定義 + 綁定。詳見 [04-hybrid-retrieval](04-hybrid-retrieval.md)。
 
 ## 4. 非功能需求
 

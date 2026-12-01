@@ -141,6 +141,7 @@ export interface SearchHit {
 }
 
 export interface SearchResponse {
+  degraded?: boolean;
   query_id: string;
   hits: SearchHit[];
   took_ms: number;

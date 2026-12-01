@@ -1,0 +1,35 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// OpenLexiconPool 為引擎回調保留獨立的資料庫連接，即使公開 API 的連接都在等 gRPC 也能載入詞典。
+func OpenLexiconPool(ctx context.Context, main *pgxpool.Pool) (*pgxpool.Pool, error) {
+	cfg := main.Config()
+	cfg.MinConns = 0
+	cfg.MaxConns = 2
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// LexiconSnapshot 用單一 SQL 快照讀取版本、域及已發布詞條，讓版本號與內容屬於同一次提交視圖。
+func LexiconSnapshot(ctx context.Context, pool *pgxpool.Pool) (json.RawMessage, error) {
+	var snapshot json.RawMessage
+	err := pool.QueryRow(ctx, `SELECT jsonb_build_object(
+		'version',(SELECT version FROM lexicon_state WHERE id=1),
+		'domains',coalesce((SELECT jsonb_object_agg(code,id) FROM business_domain),'{}'),
+		'terms',coalesce((SELECT jsonb_agg(x ORDER BY x.id) FROM (
+			SELECT t.id,t.code,t.name,t.name_en,t.term_type,t.domain_id,d.code AS domain_code,
+				s.path AS subject_path,t.definition
+			FROM term t JOIN business_domain d ON d.id=t.domain_id LEFT JOIN subject_area s ON s.id=t.subject_id
+			WHERE t.status='published') x),'[]'),
+		'aliases',coalesce((SELECT jsonb_agg(x ORDER BY x.binding_id) FROM (
+			SELECT b.term_id,a.text_norm,b.alias_type,b.scope_domain_id,b.weight,b.id AS binding_id
+			FROM alias_binding b JOIN alias a ON a.id=b.alias_id JOIN term t ON t.id=b.term_id
+			WHERE b.status='published' AND t.status='published') x),'[]')
+	)`).Scan(&snapshot)
+	return snapshot, err
+}

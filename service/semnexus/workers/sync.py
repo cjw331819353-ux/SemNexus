@@ -2,13 +2,15 @@
 
 semnexus-sync dw_pg              # 同步指定數據源
 semnexus-sync dw_pg --dry-run    # 只看差異
-semnexus-sync --due              # 同步所有到期的數據源（worker 也會定時執行）
+semnexus-sync --due              # 同步所有到期的數據源
+semnexus-sync --watch            # Compose sync 進程，每分鐘檢查一次
 """
 
 import argparse
 import json
 import logging
 import sys
+import time
 
 from semnexus.app.binding_service import get_source
 from semnexus.app.datasource_service import due_sources, run_out, sync_source
@@ -35,12 +37,21 @@ def sync_due() -> int:
 
 
 def main() -> None:
+    """執行單次同步，或每分鐘檢查到期數據源並將索引事件留給 Go worker。"""
     p = argparse.ArgumentParser("semnexus-sync")
     p.add_argument("source", nargs="?")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--due", action="store_true")
+    p.add_argument("--watch", action="store_true", help="每分鐘同步已到期的數據源")
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if a.watch:
+        while True:
+            try:
+                sync_due()
+            except Exception:
+                log.exception("scheduled sync failed")
+            time.sleep(60)
     if a.due:
         print(f"synced {sync_due()} source(s)")
         return

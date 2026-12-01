@@ -3,7 +3,7 @@
 > 決策（2026-12-01）：**以 Go 作為平台核心後端，以 Python 作為 AI 與智能語義計算的擴展語言。**
 > 本文定義兩者的邊界、通信契約、目錄結構與遷移步驟。對外契約（REST `/api/v1`、MCP 工具、管理端）在遷移中**保持不變**。
 >
-> **M0、M1 已完成。** Go 管理接口已在網關接流量，交付物見第 11 節。下一階段為 M2 檢索與歸一化。
+> **M0 至 M2 已完成。** 管理接口、語義查詢、詞典快照和索引 worker 已切換至 Go。M2 的契約、演示評測和引擎停機演練見第 12 節。下一階段 M3 遷移數據綁定層。
 
 ## 1. 為什麼這樣分
 
@@ -73,7 +73,7 @@ flowchart LR
 
 ## 4. Go ↔ Python 契約（gRPC）
 
-內部通信用 gRPC（強類型、流式、雙方都有成熟實現）；契約放在 [`proto/semnexus_proto/engine/v1/engine.proto`](../proto/semnexus_proto/engine/v1/engine.proto)（目錄名用 `semnexus_proto`，避免 Python 生成代碼與核心包 `semnexus` 衝突），兩端代碼生成：Python 用 `make proto` 生成到 `proto/python/`，Go 在 M1 用 buf 生成到 `gen/`。
+內部通信用 gRPC（強類型、流式、雙方都有成熟實現）；契約放在 [`proto/semnexus_proto/engine/v1/engine.proto`](../proto/semnexus_proto/engine/v1/engine.proto)（目錄名用 `semnexus_proto`，避免 Python 生成代碼與核心包 `semnexus` 衝突），兩端代碼生成：Python 用 `make proto` 生成到 `proto/python/`，Go 用 `make go-gen` 生成到 `gen/`。
 
 ```protobuf
 service EngineService {
@@ -103,57 +103,65 @@ sequenceDiagram
     participant E as Python 引擎
     participant P as PostgreSQL
     C->>G: POST /api/v1/normalize
-    G->>E: Extract(text, domain_ids, today, lexicon_version)
+    G->>E: Extract(text, today, lexicon_version)
     E-->>G: entities[候選] + fallback_phrases[]
     G->>E: Analyze + Embed(fallback_phrases)（批量一次）
     E-->>G: tokens + vectors
     G->>P: BM25 / 向量召回（每個片段）
     G->>G: RRF 融合 + 域加權 + 校準
-    G->>E: Rank(entities, hybrid_candidates)
+    G->>E: Rank(entities, hybrid_candidates, request_domain_ids, lexicon_version)
     E-->>G: 排好序的候選 + accepted / needs_confirmation
     G->>P: 綁定展開 + query_log
     G-->>C: NormalizeResponse（與現在完全一致）
 ```
 
-每次歸一化最多 4 次引擎調用（Extract、批量 Analyze、批量 Embed、Rank；同機房各 < 3ms）。兜底片段已確認不在詞典中，召回時跳過詞典通道。換來的是：檢索 SQL 與融合在核心內，算法與模型在 Python 內，各自可獨立演進。
+每次歸一化最多 4 次引擎調用（Extract、批量 Analyze、批量 Embed、Rank）。兜底片段已確認不在詞典中，召回時跳過詞典通道。換來的是：檢索 SQL 與融合在核心內，算法與模型在 Python 內，各自可獨立演進。
 
 ### 詞典同步
 
-引擎按 `lexicon_version` 緩存詞典：核心處理 outbox 時**先遞增並提交版本**，再帶著新版本號調用引擎分詞；請求中攜帶當前版本（核心側 2 秒 TTL 緩存），引擎發現落後時調用核心的內部接口 `GET /internal/v1/lexicon`（`X-Internal-Token` 鑑權，不在 OpenAPI 中、nginx 不對外代理）拉取全量快照。`Analyze` 的 `lexicon_version < 0` 表示只要歸一化 / 拼音（如別名入庫），不等待詞典。
+Go worker 在一個事務中遞增 `lexicon_state.version` 並為一批 outbox 事件填上該版本，提交後才請求引擎分詞。如果重試，沿用事件已記錄的版本。Go 查詢直接讀取當前已提交版本，查詢向量的快取鍵包含版本與文本。
 
-> 注意：核心 → 引擎 → 核心存在回調。核心中任何會調用引擎的代碼都不能在事件循環線程上同步執行（M0 中 `/bindings:import` 曾因此自鎖，已改為線程池執行）；Go 版本天然沒有這個問題，但要保證內部接口不與業務請求共用會被耗盡的資源池。
+引擎發現詞典落後時，攜帶 `X-Internal-Token` 直連 `GET http://core:8080/internal/v1/lexicon`。Go 使用專屬連接池，以同一 SQL 快照讀取版本、域、已發布術語與別名，即使公開 API 的連接正在等引擎也能完成回調。網關對 `/internal/` 返回 404。`Analyze` 的負版本用於別名入庫，只需文本歸一與拼音。
 
 ### 降級
 
-引擎不可用時：管理類讀接口照常工作；需要引擎的寫操作（新增別名、索引刷新）與 `/search`、`/normalize` 返回 503 並給出明確原因，`/healthz` 中 `engine.status=unavailable`（核心本身仍存活）。已提交的數據不會丟：outbox 事件保留，引擎恢復後 worker 自動補建索引。
+| 引擎不可用時 | 對外行為 |
+|--------------|----------|
+| `/search` | HTTP 200，`degraded: true`。核心使用已發布名稱、英文名、別名及 PostgreSQL 全文索引，沿用域、主題、術語類型與有效數據集過濾。請求 `include: ["explain"]` 可見 `literal`、`bm25` 命中。 |
+| `/normalize`、`/resolve` 與需要引擎的別名寫入 | 返回 503 Problem Details。MCP 的 `search_terms` 會提示可用已知名稱或別名查找，管理端會顯示降級提示。 |
+| `/healthz` 與管理查詢 | 存活檢查回報 `engine.status=unavailable`，管理查詢持續服務。 |
+| 索引 | 已提交的 outbox 事件保留，失敗批次的文件寫入回滾，引擎恢復後 worker 重試並確認事件。 |
 
-**待做（M2）**：`/search` 降級為「核心內字面匹配 + BM25」並標記 `degraded: true`；MCP 工具把降級信息轉成給 Agent 的處理建議。
+## 5. 目錄結構與後續遷移位置
 
-## 5. 目錄結構（遷移完成後）
+M2 的執行入口是 `cmd/semnexus-core/` 和 `cmd/semnexus-worker/`。下圖標示後續階段的預留位置，當前完整檔案樹見 [06 項目目錄結構](06-project-structure.md)。
 
 ```
 SemNexus/
-├── go.mod                      # module github.com/.../semnexus
+├── go.mod                      # module github.com/cjw331819353-ux/SemNexus
 ├── cmd/
-│   ├── semnexus-api/           # REST + 內部接口
-│   ├── semnexus-worker/        # outbox 索引、定時同步
-│   ├── semnexus-mcp/           # MCP（stdio / streamable-http）
-│   └── semnexus-sync/          # 數據源同步 CLI
+│   ├── semnexus-core/          # REST + 內部詞典快照
+│   ├── semnexus-worker/        # outbox 索引
+│   ├── semnexus-mcp/           # M4 規劃的 Go MCP
+│   └── semnexus-sync/          # M3 規劃的 Go 同步 CLI
 ├── internal/
 │   ├── api/                    # 路由、中間件（鑑權、審計、Problem Details）
 │   ├── app/                    # 用例：domain / term / binding / datasource / manifest / search / normalize
 │   ├── domain/                 # 實體、狀態機、錯誤
-│   ├── store/                  # pgx + sqlc 生成的查詢
+│   ├── store/                  # pgx 連接池、事務、詞典快照
+│   ├── indexer/                # 版本發布、搜尋文件重建與事件確認
 │   ├── retrieval/              # BM25 / 向量 SQL、RRF、校準
-│   ├── connectors/             # sql / openapi / secrets
+│   ├── connectors/             # M3 規劃的 Go 連接器
 │   ├── engine/                 # gRPC 客戶端、降級
-│   └── mcp/                    # 工具、資源、prompts；guides/*.md 通過 go:embed 加載
+│   └── mcp/                    # M4 規劃的工具、資源、prompts 與指南
 ├── proto/semnexus_proto/engine/v1/   # gRPC 契約（Go / Python 共用）
 ├── engine/                     # Python 智能引擎（uv 項目）
 │   └── semnexus_engine/        # nlp / normalize / embedding / rerank / grpc server
-├── migrations/                 # SQL 遷移（現有兩版直接沿用，改用 goose 執行）
+├── gen/                        # Go gRPC 生成代碼
+├── service/migrations/         # 現行 Alembic 遷移 0001–0003
+├── migrations/                 # 後續規劃的 Go 遷移位置
 ├── web/  skills/  docs/  deploy/  scripts/
-└── tests/contract/             # 黑盒 HTTP 契約測試：同一套用例跑 Python 版與 Go 版
+└── tests/                      # contract/ 黑盒契約、acceptance/ 排序比對與停機演練
 ```
 
 ## 6. Go 技術選型
@@ -177,7 +185,7 @@ SemNexus/
 |------|------|---------|
 | **M0 契約與基線** ✅ | ① 把現有集成測試改寫為黑盒 HTTP 契約測試（`tests/contract/`，只依賴 base URL）；② 定義 `engine.proto`；③ 抽出 `engine/`：把 nlp / normalize / embedding / 詞典召回包成 gRPC 服務，現有 Python service 也改為調用它 | ✅ `make contract` 7 項全綠；引擎獨立容器運行；import-linter 禁止核心直接 import 引擎 |
 | **M1 Go 骨架 + 管理類接口** ✅ | 業務域 / 主題域 / 術語 / 別名 / 審核 / 建議 / 反饋；鑑權、審計、outbox | 這些路徑的契約測試在 Go 版上全綠，nginx 切流 |
-| **M2 檢索與歸一化** | Go 檢索 SQL + RRF + 校準；normalize / search / resolve 編排；worker 索引 | 契約測試全綠；評測集 Recall@5 / Top-1 與 Python 版持平（±1%） |
+| **M2 檢索與歸一化** ✅ | Go 檢索 SQL + RRF + 校準；normalize / search / resolve 編排；worker 索引 | 契約測試全綠；評測集 Recall@5 / Top-1 與 Python 版持平（±1%） |
 | **M3 數據綁定層** | 數據源、連接器、同步、清單導入、健康檢查 | 契約測試全綠 |
 | **M4 MCP + 下線 Python service** | Go MCP（指南內容原樣遷移，`test_guides` 契約改寫為 Go 測試）；刪除 `service/` 與 `mcp/` 的 Python 實現 | MCP 契約測試全綠；只剩 `engine/` 是 Python |
 
@@ -185,7 +193,7 @@ SemNexus/
 
 | 風險 | 應對 |
 |------|------|
-| 遷移期兩套實現並存 | 契約測試是唯一驗收標準；按路徑切流，每個階段完成後即刪除對應 Python 代碼，不長期雙寫 |
+| 遷移期兩套實現並存 | 契約測試是唯一驗收標準；網關按路徑切流，正常部署只有 Go worker 消費索引事件。Python 實作保留作獨立契約與排序基線，M4 下線 |
 | 跨進程延遲 | 批量接口（Analyze / Embed 一次處理多個片段）；引擎與核心同節點部署；P95 預算中為引擎留 15ms |
 | 分詞不一致導致 BM25 失配 | 索引與查詢都只通過引擎的 Analyze 分詞，Go 側不做分詞 |
 | Hive 等數據源的 Go 驅動不成熟 | 連接器接口保留「委託給引擎」的實現：Go 調用引擎的 `Introspect` 擴展點，用 Python 驅動讀取元數據 |
@@ -215,3 +223,18 @@ SemNexus/
 | 引擎客戶端 | `internal/engine/` 調用 Analyze / Status，Go stub 位於 `gen/`，用 `make go-gen` 生成。 |
 | 路徑分流 | `deploy/gateway/nginx.conf` 將管理路徑送往 `core:8080`，術語 context、物理綁定、語義查詢、健康與 OpenAPI 送往 `service:8000`。宿主機入口為 `8000`，響應頭 `X-SemNexus-Backend` 標示實作。 |
 | 部署與測試 | `deploy/docker/go.Dockerfile` 構建 Go 映像。`make go-check` 檢查 Go 核心，`make contract CONTRACT_TARGET=gateway` 在獨立資料庫驗收管理、語義與綁定的跨服務流程。 |
+
+## 12. M2 交付物與驗收
+
+| 內容 | 位置與行為 |
+|------|------------|
+| 搜尋與批量解析 | `internal/app/search.go`、`internal/retrieval/`。詞典、全文、向量按術語做加權 RRF，公共域降權，純向量命中按相似度校準。查詢日誌可供既有反饋接口引用。 |
+| 歸一化 | `internal/app/normalize.go`。引擎執行 Extract 與 Rank，Go 批量召回兜底片段，按 Unicode 字符偏移拼接標準名稱並展開有效字段和 API 綁定。 |
+| 索引與詞典 | `cmd/semnexus-worker/`、`internal/indexer/`、`internal/store/lexicon.go`、遷移 `0003`。名稱、別名與定義按術語原子替換。舊的待辦事件自動取得版本。Go 處理 `/admin/reindex`，Compose 的 `sync` 服務每分鐘運行 Python 數據源排程。 |
+| 切流 | `/search`、`/normalize`、`/resolve`、`/admin/reindex`、`/healthz` 由網關送到 Go。數據源、綁定、術語 context、OpenAPI 仍由 Python 提供。 |
+
+`make contract` 驗證正常網關入口。`make contract CONTRACT_TARGET=python` 使用 Python 基線與其詞典快照。
+
+`make eval` 讓兩個 worker 在相同演示資料上分別重建索引，再向兩套 REST 實作發送相同的標註查詢。使用 hash embedding、3 個域、8 個術語、36 條查詢，涵蓋繁簡、全形、口語、近音、同名跨域及定義。Python 與 Go 的 Recall@5 均為 100.00%，Top-1 均為 97.22%（35/36），34 筆搜尋文件與 4 個歸一化／解析響應相符。試點業務的真實查詢標註集仍待收集。
+
+`make verify-m2` 另在隔離環境停止引擎，驗證降級搜尋、過濾、反饋、503 與待辦事件，然後重啟引擎並等待常駐 Go worker 自動補建。

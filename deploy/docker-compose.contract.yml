@@ -3,11 +3,19 @@
 # - 不映射宿主機端口，不影響正在運行的開發環境；
 # - 給被測服務注入測試需要的數據源憑據（演示數倉 / 不可連接的帶密碼 URL）。
 services:
+  # 業務連接只給一條，語義請求等待引擎時仍須能回調讀取詞典。
+  core:
+    environment:
+      SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus?pool_max_conns=1
+  engine:
+    environment:
+      SEMNEXUS_CORE_URL: ${SEMNEXUS_CONTRACT_LEXICON_URL:-http://core:8080}
   postgres:
     ports: !reset []
   gateway:
     ports: !reset []
   service:
     environment:
+      SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_CONTRACT_PYTHON_SYNC:-false}
       SEMNEXUS_DS_CONTRACT_WH_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
       SEMNEXUS_DS_CONTRACT_BAD_URL: postgresql+psycopg://admin:topsecret@no-such-host.invalid:5432/x?connect_timeout=2

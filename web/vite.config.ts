@@ -3,9 +3,9 @@ import { defineConfig } from "vite";
 
 /**
  * Vite 配置。
- * 開發時把 /api、/docs、/openapi.json、/healthz 代理到後端 service，
+ * 開發時把 /api、/docs、/openapi.json、/healthz 代理到 API 網關，
  * 前端與 API 同源，無需處理 CORS。後端地址由 VITE_API_TARGET 指定
- * （本機默認 http://localhost:8000；compose 內為 http://service:8000）。
+ * （本機默認 http://localhost:8000；Compose 內為 http://gateway）。
  */
 const target = process.env.VITE_API_TARGET ?? "http://localhost:8000";
 

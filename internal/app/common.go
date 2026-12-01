@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/cjw331819353-ux/SemNexus/internal/config"
 	"github.com/cjw331819353-ux/SemNexus/internal/domain"
 	"github.com/cjw331819353-ux/SemNexus/internal/engine"
 )
@@ -16,6 +17,7 @@ import (
 // Service 匯集用例需要的依賴。
 type Service struct {
 	Engine *engine.Client
+	Config config.Config
 }
 
 // audit 寫審計日誌；payload 為 nil 時存 NULL。

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -22,14 +23,15 @@ const Version = "go-0.1.0"
 
 // Server 持有 HTTP 層的依賴。
 type Server struct {
-	pool *pgxpool.Pool
-	svc  *app.Service
-	keys map[string]config.KeyInfo
+	pool        *pgxpool.Pool
+	lexiconPool *pgxpool.Pool
+	svc         *app.Service
+	keys        map[string]config.KeyInfo
 }
 
 // NewServer 構造 HTTP 處理器。
-func NewServer(pool *pgxpool.Pool, svc *app.Service, keys map[string]config.KeyInfo) *Server {
-	return &Server{pool: pool, svc: svc, keys: keys}
+func NewServer(pool, lexiconPool *pgxpool.Pool, svc *app.Service) *Server {
+	return &Server{pool: pool, lexiconPool: lexiconPool, svc: svc, keys: svc.Config.APIKeys}
 }
 
 type ctxKey struct{}
@@ -112,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 		writeProblem(w, r, http.StatusMethodNotAllowed, "Method Not Allowed", "不支持的請求方法")
 	})
 	r.Get("/healthz", s.healthz)
+	r.Get("/internal/v1/lexicon", s.lexicon)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(s.authenticate)
@@ -135,6 +138,11 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/terms/{ref}/aliases", s.addAlias)
 		r.Post("/alias-bindings/{ref}", s.bindingAction) // /alias-bindings/{id}:approve
 		r.Delete("/alias-bindings/{ref}", s.deleteBinding)
+		// 語義查詢由 Go 編排，引擎負責語言分析與消歧。
+		r.Post("/admin/reindex", s.reindex)
+		r.Post("/search", s.search)
+		r.Post("/resolve", s.resolve)
+		r.Post("/normalize", s.normalize)
 		// 建議 / 反饋
 		r.Get("/suggestions", s.listSuggestions)
 		r.Post("/suggestions", s.createSuggestion)
@@ -158,4 +166,19 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		engineInfo["embedding_model"] = st.GetEmbeddingModel()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "engine": engineInfo})
+}
+
+// lexicon 只接受持有內網共享憑據的引擎請求。回調使用專屬連接池讀取一致快照。
+func (s *Server) lexicon(w http.ResponseWriter, r *http.Request) {
+	expected := s.svc.Config.InternalToken
+	if expected == "" {
+		writeError(w, r, domain.Forbidden("內部詞典接口未啟用"))
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Token")), []byte(expected)) != 1 {
+		writeError(w, r, domain.Unauthorized("內部接口密鑰無效"))
+		return
+	}
+	out, err := store.LexiconSnapshot(r.Context(), s.lexiconPool)
+	respond(w, r, http.StatusOK, out, err)
 }

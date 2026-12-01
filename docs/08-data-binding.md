@@ -66,7 +66,7 @@ dataset_field + location, json_path, required, ordinal, props JSONB(primary_key/
 |------|------|
 | `POST /datasources/{code}:sync?dry_run=` | 手動同步；dry_run 只算差異 |
 | `semnexus-sync <code> [--dry-run]` / `--due` | 命令行 |
-| worker | 每分鐘檢查 `sync_interval_minutes` 到期的數據源並同步 |
+| Compose `sync`（`semnexus-sync --watch`） | 每分鐘檢查 `sync_interval_minutes` 到期的數據源並同步 |
 
 `stats` 包含：`datasets_added/updated/missing/restored`、`fields_added/updated/missing/restored`、`datasets_total`、`broken_bindings`。狀態變化的字段所綁定的術語會自動重建索引。
 

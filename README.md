@@ -4,18 +4,18 @@
 
 設計文檔見 [docs/](docs/README.md)。
 
-> **M1 已完成。** 網關把業務域、主題域、術語生命週期、別名、建議與反饋交給 Go 核心，語義查詢與數據綁定由 Python service 處理。兩者共用 PostgreSQL 和同一個 gRPC 智能引擎。[遷移進度與交付物](docs/09-go-core-python-engine.md)
+> **Go 核心已完成 M2。** 網關將管理接口和 `/search`、`/normalize`、`/resolve` 送往 Go。Go worker 建立搜尋索引，Python 引擎提供分詞、詞典、向量和消歧。數據源、實體綁定、定時同步與 OpenAPI 由 Python service 及其排程進程提供。[遷移進度與交付物](docs/09-go-core-python-engine.md)
 
 ## 目錄
 
 | 目錄 | 內容 |
 |------|------|
-| `cmd/semnexus-core/`、`internal/` | Go HTTP 入口、管理用例、pgx 存取與引擎客戶端 |
-| `service/` | Python REST 基線、語義查詢、數據綁定、索引與同步、Alembic 遷移 |
+| `cmd/`、`internal/` | Go API、索引 worker、檢索與歸一化編排、pgx 存取及引擎客戶端 |
+| `service/` | 數據源與綁定接口、同步排程、Alembic 遷移、供比對的 Python REST 和索引基線 |
 | `mcp/` | MCP Server（厚）：工具 + 用法指南（`get_usage_guide`）+ resources + prompts，只通過 `sdk` 調 REST |
 | `engine/` | Python 智能語義引擎（gRPC）：分詞、繁簡、拼音、詞典、歸一化與消歧、向量 |
 | `proto/`、`gen/` | 引擎契約、Python 與 Go gRPC 生成代碼 |
-| `tests/contract/` | 黑盒 HTTP 契約測試（Go 遷移的驗收標準） |
+| `tests/contract/`、`tests/acceptance/` | HTTP 契約、搜尋品質比對、引擎停機與恢復演練 |
 | `sdk/` | Python 客戶端 |
 | `skills/` | 唯一的入口 Skill `semnexus`（薄，只指向 `get_usage_guide`） |
 | `plugin/` | 插件清單，`make plugin` 組裝 skills + MCP 配置 |
@@ -25,13 +25,13 @@
 ## 快速開始（只需 Docker）
 
 ```bash
-make up      # 啟動 PostgreSQL、engine、service、worker、core、gateway、web，自動執行遷移
+make up      # 啟動 PostgreSQL、engine、service、core、worker、sync、gateway、web，自動執行遷移
 make seed    # 寫入演示數據（公共 / 電商 / B2B 三個業務域）
 ```
 
-- 管理端：http://localhost:8080（首次打開設置 API Key），說明見 [docs/10-web-console.md](docs/10-web-console.md)
+- [管理端](http://localhost:8080) 使用宿主機 `8080`，首次打開時設置 API Key。[管理端說明](docs/10-web-console.md)
 - REST 網關使用宿主機 `8000`，API 文檔見 [Swagger UI](http://localhost:8000/docs)。響應頭 `X-SemNexus-Backend` 顯示請求由 `go` 或 `python` 處理。
-- Compose 內網使用 `core:8080`、`service:8000` 和 `engine:50051`。引擎直連 service 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。宿主機 `5432` 連 PostgreSQL。
+- Compose 內網使用 `core:8080`、`service:8000` 和 `engine:50051`。引擎直連 core 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。宿主機 `5432` 連 PostgreSQL。
 - 開發 API Key：`dev-admin-key`（admin）、`dev-reader-key`（reader），配置見 `deploy/docker-compose.yml`
 
 ```bash
@@ -42,12 +42,14 @@ curl -s localhost:8000/api/v1/normalize \
 
 返回：`上月 / 高價值客戶（customer_level IN VIP3,VIP4）/ 成交總額（SUM(gmv_amt)）/ 環比變化`，以及時間範圍、置信度、待確認項。
 
+引擎離線時，`POST /api/v1/search` 改用已發布名稱、別名和 PostgreSQL 全文索引，響應包含 `degraded: true`。管理端和 MCP 會顯示降級提示。`/normalize` 與 `/resolve` 此時返回 503。已提交的索引事件由 Go worker 在引擎恢復後補建。
+
 ## 接入物理數據源（數據綁定層）
 
 `make seed` 已演示完整流程：註冊 SQL 數據源 `demo_dw` 與 OpenAPI 數據源 `trade_api` → 同步表結構 / 接口 → 導入映射清單 [`scripts/demo/bindings.yaml`](scripts/demo/bindings.yaml)。接入自己的數據源：
 
 ```bash
-# 1. 憑據放環境變量（service / worker 進程），平台只存引用
+# 1. 憑據放環境變量（Compose 的 service / sync 進程），平台只存引用
 export SEMNEXUS_DS_SALES_URL='mysql+pymysql://user:***@host:3306/sales'
 ```
 
@@ -73,8 +75,10 @@ OpenAPI 數據源用 `"kind":"openapi"`，`config` 給 `spec`（內聯文檔）�
 
 ```bash
 make test               # 單元測試：service / mcp / engine
-make contract           # Python 基線（獨立臨時環境）
-make contract CONTRACT_TARGET=gateway  # 經網關驗收 Go 與 Python 分流
+make contract           # 經網關驗收公開 API，使用獨立資料庫
+make contract CONTRACT_TARGET=python   # 同一套契約直連 Python 基線
+make eval               # 兩個 worker 分別建索引後比對 Recall@5 與 Top-1
+make verify-m2          # 加測引擎實際停機、字面搜尋、索引回滾及恢復
 make go-check           # Go 格式、vet、單元測試
 make go-gen             # 重新生成 Go gRPC 代碼
 make web-dev            # Vite 熱更新，宿主機 5173
@@ -120,4 +124,4 @@ SEMNEXUS_EMBEDDING_MODEL=bge-m3
 SEMNEXUS_EMBEDDING_DIM=1024
 ```
 
-切換後執行 `POST /api/v1/admin/reindex` 全量重建向量。
+切換後使用管理員 Key 執行 `POST /api/v1/admin/reindex` 全量重建向量。也可執行 `docker compose -f deploy/docker-compose.yml run --rm worker --reindex-all --once`，等待 Go worker 排空積壓後退出。

@@ -1,0 +1,9 @@
+.git
+.env
+**/.DS_Store
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv
+**/*.egg-info
+.*_cache
