@@ -53,21 +53,23 @@ type ReleaseChangeOut struct {
 
 // ReleaseDiffOut 兩次發布之間的差異；From 為 nil 表示與空發布比較（首次發布）。
 type ReleaseDiffOut struct {
-	Domain  string             `json:"domain"`
-	From    *string            `json:"from"`
-	To      string             `json:"to"`
-	Added   []ReleaseItemOut   `json:"added"`
-	Removed []ReleaseItemOut   `json:"removed"`
-	Changed []ReleaseChangeOut `json:"changed"`
+	Domain          string             `json:"domain"`
+	From            *string            `json:"from"`
+	To              string             `json:"to"`
+	Added           []ReleaseItemOut   `json:"added"`
+	Removed         []ReleaseItemOut   `json:"removed"`
+	Changed         []ReleaseChangeOut `json:"changed"`
+	RelationChanges *[]domain.Change   `json:"relation_changes,omitempty"`
 }
 
 // ManifestOut 發布清單：凍結的全部快照，供 Git 存檔與下游分析引擎讀取。
 type ManifestOut struct {
-	Domain    string           `json:"domain" yaml:"domain"`
-	Release   string           `json:"release" yaml:"release"`
-	Notes     *string          `json:"notes" yaml:"notes"`
-	CreatedAt time.Time        `json:"created_at" yaml:"created_at"`
-	Terms     []map[string]any `json:"terms" yaml:"terms"`
+	Domain          string            `json:"domain" yaml:"domain"`
+	Release         string            `json:"release" yaml:"release"`
+	Notes           *string           `json:"notes" yaml:"notes"`
+	CreatedAt       time.Time         `json:"created_at" yaml:"created_at"`
+	Terms           []map[string]any  `json:"terms" yaml:"terms"`
+	EntityRelations *[]map[string]any `json:"entity_relations,omitempty" yaml:"entity_relations,omitempty"`
 }
 
 const releaseSelect = `SELECT r.id, d.code, r.tag, d.code || '@' || r.tag, r.notes, r.status, r.created_by, r.created_at,
@@ -131,6 +133,20 @@ func (s *Service) CreateRelease(ctx context.Context, tx pgx.Tx, actor domain.Pri
 			return nil, err
 		}
 	}
+	// 關係獨立於術語審批，按發布時間凍結兩端與關聯鍵均在閉包內的關係。
+	rows, err := queryEntityRelations(ctx, tx, `WHERE from_entity_id=ANY($1) AND to_entity_id=ANY($1)
+		AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(join_keys) k WHERE NOT (
+			(k->>'from')::bigint=ANY($1) AND (k->>'to')::bigint=ANY($1)))`, ids)
+	if err != nil {
+		return nil, err
+	}
+	rels, err := entityRelationsOut(ctx, tx, rows)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE semantic_release SET entity_relations=$2 WHERE id=$1", id, rels); err != nil {
+		return nil, err
+	}
 	if err := audit(ctx, tx, actor, "create", "release", &id, map[string]any{"domain": domainCode, "tag": tag}); err != nil {
 		return nil, err
 	}
@@ -154,42 +170,25 @@ func (s *Service) ListReleases(ctx context.Context, tx pgx.Tx, domainCode string
 	return out, err
 }
 
-// releaseItems 讀取發布的對象版本（術語摘要取當前名稱，按類型、編碼排序）。
+// releaseItems 從版本快照讀各項的摘要，讓發布列表與差異保留當時的名稱和狀態。
 func releaseItems(ctx context.Context, tx pgx.Tx, releaseID int64) ([]ReleaseItemOut, map[int64]int, error) {
-	rows, err := tx.Query(ctx, `SELECT i.term_id, i.version FROM release_item i JOIN term t ON t.id = i.term_id
-		WHERE i.release_id = $1 ORDER BY t.term_type, t.code, t.id`, releaseID)
+	rows, err := tx.Query(ctx, `SELECT snapshot->'term',version FROM release_term WHERE release_id=$1 ORDER BY term_type,snapshot#>>'{term,code}',id`, releaseID)
 	if err != nil {
 		return nil, nil, err
 	}
-	type pair struct {
-		id      int64
-		version int
-	}
-	pairs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (pair, error) {
-		var p pair
-		err := r.Scan(&p.id, &p.version)
-		return p, err
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	ids := make([]int64, 0, len(pairs))
-	versions := map[int64]int{}
-	for _, p := range pairs {
-		ids = append(ids, p.id)
-		versions[p.id] = p.version
-	}
-	m, err := loadMetaTerms(ctx, tx, ids)
-	if err != nil {
-		return nil, nil, err
-	}
+	defer rows.Close()
 	items := []ReleaseItemOut{}
-	for _, p := range pairs {
-		if t := m[p.id]; t != nil {
-			items = append(items, ReleaseItemOut{Term: t.ref(), Version: p.version})
+	versions := map[int64]int{}
+	for rows.Next() {
+		t := &TermRefOut{}
+		var version int
+		if err := rows.Scan(t, &version); err != nil {
+			return nil, nil, err
 		}
+		items = append(items, ReleaseItemOut{Term: t, Version: version})
+		versions[t.ID] = version
 	}
-	return items, versions, nil
+	return items, versions, rows.Err()
 }
 
 // GetRelease 讀取發布詳情。
@@ -270,7 +269,38 @@ func (s *Service) DiffReleases(ctx context.Context, tx pgx.Tx, domainCode, tag, 
 			out.Removed = append(out.Removed, it)
 		}
 	}
+	// 關係獨立於術語版本，兩個發布即使術語版本相同也可能更換關聯鍵。
+	rels, err := releaseRelationMap(ctx, tx, to.ID)
+	if err != nil {
+		return nil, err
+	}
+	prior := map[string]any{}
+	if fromID != 0 {
+		prior, err = releaseRelationMap(ctx, tx, fromID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if rels != nil && prior != nil {
+		changes, err := domain.DiffJSON(prior, rels)
+		if err != nil {
+			return nil, err
+		}
+		if changes == nil {
+			changes = []domain.Change{}
+		}
+		out.RelationChanges = &changes
+	}
 	return out, nil
+}
+
+// releaseRelationMap 以不可變的關係 id 配對兩版，舊發布缺少快照時保留 nil。
+func releaseRelationMap(ctx context.Context, tx pgx.Tx, id int64) (map[string]any, error) {
+	var rels map[string]any
+	err := tx.QueryRow(ctx, `SELECT CASE WHEN entity_relations IS NOT NULL THEN coalesce((
+		SELECT jsonb_object_agg(x->>'id',x) FROM jsonb_array_elements(entity_relations) x
+	), '{}'::jsonb) END FROM semantic_release WHERE id=$1`, id).Scan(&rels)
+	return rels, err
 }
 
 // Manifest 導出發布的全部快照（按類型、編碼排序），每項附 version。
@@ -300,7 +330,9 @@ func (s *Service) Manifest(ctx context.Context, tx pgx.Tx, domainCode, tag strin
 	if terms == nil {
 		terms = []map[string]any{}
 	}
-	return &ManifestOut{Domain: domainCode, Release: r.Tag, Notes: r.Notes, CreatedAt: r.CreatedAt, Terms: terms}, nil
+	out := &ManifestOut{Domain: domainCode, Release: r.Tag, Notes: r.Notes, CreatedAt: r.CreatedAt, Terms: terms}
+	err = tx.QueryRow(ctx, "SELECT entity_relations FROM semantic_release WHERE id=$1", r.ID).Scan(&out.EntityRelations)
+	return out, err
 }
 
 // ParseReleaseRef 解析 domain@tag 形式的發布引用。

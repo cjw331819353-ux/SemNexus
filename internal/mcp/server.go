@@ -20,7 +20,7 @@ type server struct {
 	client *Client
 }
 
-// NewServer 構造完整的 SemNexus MCP Server：11 個工具、3 個資源、6 個 prompts 與 server instructions。
+// NewServer 構造完整的 SemNexus MCP Server：13 個工具、3 類資源、6 個 prompts 與 server instructions。
 // httpClient 為 nil 時使用默認客戶端；測試可注入指向假後端的客戶端。
 func NewServer(cfg Config, httpClient *http.Client) *sdk.Server {
 	s := &server{cfg: cfg, client: NewClient(cfg.BaseURL, cfg.APIKey, httpClient)}
@@ -75,7 +75,7 @@ func (s *server) registerResources(srv *sdk.Server) {
 		if err != nil {
 			return nil, sdk.ResourceNotFoundError(uri)
 		}
-		r, err := s.client.GetTerm(ctx, id)
+		r, err := s.client.GetTerm(ctx, id, nil)
 		if err != nil {
 			return nil, s.toolError(err)
 		}

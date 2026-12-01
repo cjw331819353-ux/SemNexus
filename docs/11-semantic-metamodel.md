@@ -1,6 +1,6 @@
-# 11 · 統一語義元模型層（M5 設計稿）
+# 11 · 統一語義元模型層（M5）
 
-> 狀態：**M5.1（結構與校驗）、M5.2（版本與發布）已完成**，M5.3 ~ M5.4 待實施；落地與設計稿的差異見第 11、12 節。
+> **M5.1 至 M5.4 已實作**，涵蓋結構校驗、版本與發布、消費接口和管理端。各期實作見第 11 至 14 節。
 > 上承「統一語義服務層 / 分析語義引擎」，下接「數據綁定與適配層」（[08](08-data-binding.md)）。
 > 已確定的三個決策：
 > 1. **以術語為統一語義對象，按類型掛詳情表**（不另起一套平行的對象表）；
@@ -262,37 +262,9 @@ CREATE TABLE release_item (
 
 **管理端**：術語編輯頁按類型顯示結構化表單（實體屬性表、指標構建器、條件樹編輯器）；新增「實體模型」頁（實體、屬性、關係圖）、「版本」頁簽（快照與差異）、「發布」頁（發布列表、差異、導出）。
 
-## 8. 示例（演示數據將補充）
+## 8. 電商演示模型
 
-```yaml
-domain: ecommerce
-entities:
-  - code: order        name: 訂單   grain: 一行一筆訂單   primary_dataset: demo_dw:dw.dwd_order
-    attributes:
-      - {code: order.id,       name: 訂單ID,   kind: identifier, data_type: string, is_key: true}
-      - {code: order.buyer_id, name: 買家ID,   kind: identifier, data_type: string}
-      - {code: order.status,   name: 訂單狀態, kind: dimension,  data_type: string}
-      - {code: order.pay_amt,  name: 支付金額, kind: measure,    data_type: decimal, unit: 元}
-      - {code: order.pay_time, name: 支付時間, kind: time,       data_type: datetime, time_grains: [day, month]}
-  - code: buyer        name: 買家
-    attributes:
-      - {code: buyer.id,    name: 買家ID,   kind: identifier, data_type: string, is_key: true}
-      - {code: buyer.level, name: 會員等級, kind: dimension,  data_type: string}
-entity_relations:
-  - {from: order, to: buyer, name: placed_by, cardinality: many_to_one,
-     join_keys: [{from: order.buyer_id, to: buyer.id}]}
-rules:
-  - code: paid_order   name: 已支付訂單   kind: filter   entity: order
-    condition: {attr: order.status, op: in, values: [PAID, SHIPPED, DONE]}
-metrics:
-  - {code: pay_amount, name: 支付金額,   kind: atomic, measure: order.pay_amt,  aggregation: sum,
-     dimensions: [order.status, buyer.level], default_time_grain: day}
-  - {code: pay_buyers, name: 支付買家數, kind: atomic, measure: order.buyer_id, aggregation: count_distinct,
-     dimensions: [buyer.level]}
-  - {code: pay_amount_30d, name: 近30天支付金額, kind: derived, base: pay_amount,
-     time_period: last_30_days, modifiers: [paid_order]}
-  - {code: avg_order_value, name: 客單價, kind: composite, formula: "{pay_amount} / {pay_buyers}"}
-```
+`make seed` 在開發環境發布 `ecommerce@demo-v1`。訂單明細以 `order.id` 為主鍵，通過 `order.buyer_id → buyer.id` 取得買家等級。原子指標 `pay_amount` 聚合支付金額，`pay_buyers` 計算去重買家數。派生指標 `pay_amount_30d` 引用基礎指標、近三十天的時間口徑和已支付訂單規則。複合指標 `avg_order_value` 用支付金額除以去重買家數，兩個運算元共同支援按買家等級分組。[完整 YAML 清單](../scripts/demo/metamodel.yaml) · [物理字段綁定](../scripts/demo/bindings.yaml)
 
 ## 9. 實施步驟與驗收
 
@@ -351,4 +323,31 @@ metrics:
 | 按發布讀取 | 本期支持 `GET /terms/{id}?release=domain@tag`（返回快照中的術語，附 `release`）和清單導出；`/search`、`/resolve`、`/normalize`、`/bindings/lookup` 與 MCP 的 `release` 參數移到 M5.3 |
 | 清單 | `GET /domains/{code}/releases/{tag}/manifest?format=yaml|json`（缺省 YAML 下載），內容為凍結的全部快照，每項附 `version` |
 
-M5.3：檢索 / 歸一化 / MCP 帶 spec 與 `release` 參數、元模型清單導入、演示數據；M5.4：管理端。
+## 13. M5.3 消費側
+
+| 入口 | 行為 |
+|------|------|
+| `POST /search`、`/resolve`、`/normalize` | 已建模術語帶 `term.spec` 摘要。指標包含種類、可加性與有效維度，派生繼承基礎指標，複合取交集。具體公式與規則條件從上下文或指標解釋取得。 |
+| `POST /bindings/lookup` | 每個術語返回 `spec` 與綁定，可按數據集過濾。指定發布時，請求中任一術語不在該發布便返回 404。 |
+| `GET /terms/{id}/context` | 返回術語的完整 spec、已發布別名、字段綁定與值映射。 |
+| `GET /metrics/{ref}/explain` | 返回根指標 `metric`、是否建模 `modeled` 及按術語 id 去重的 `nodes`。沿 base、formula_refs、measure、modifiers 和 time_period 可還原計算依賴，規則節點包含條件樹與引用字段的物理綁定。 |
+| `GET /entities/{ref}/model` | `published_only=true` 可限定已發布對象。歷史模型依發布內的屬性推導主鍵。新發布會凍結閉包內的實體關係和關聯鍵，並在發布清單中匯出 `entity_relations`。M5.2 建立的發布以 `relations_recorded=false` 標示缺少的關係歷史。 |
+| MCP | `explain_metric` 和 `get_entity_model` 接受 `term_id`。查詢和術語工具都可傳 `release`，工作流見 `get_usage_guide(topic="metamodel")`。 |
+| `POST /metamodel:import?dry_run=true` | writer 可試跑 YAML 或 JSON。支援 entities（可巢狀 attributes）、attributes、rules、metrics、time_expressions 與 entity_relations。匯入先登記編碼，再解析清單內的前向引用、關聯鍵及跨域引用，整批校驗成功才寫入。 |
+
+GET 用查詢參數 `release=domain@tag`，POST 也可將 `release` 放進 JSON。歷史查詢的詞典、分詞、候選、物理綁定與規則均取自該發布。首次混合檢索會從凍結文字建立全文與向量索引，後續查詢重用。引擎離線時搜尋可用快照名稱與別名，已有的全文索引也可使用。數據集宜用綁定回傳的完整引用，例如 `demo_dw:dw.dwd_order`。
+
+清單內的術語以業務域與編碼識別，實體關係以兩端與名稱識別。成功套用回傳 `created`、`updated`、`unchanged` 和各項 id。已發布術語的變更進入待審修訂，實體關係沿用即時管理流程。清單試跑或業務校驗失敗時 `applied=false`，失敗項的原因在 `detail`。術語審批快照包含當時的別名與綁定，之後直接改動的映射會在該術語下一次審批時進入快照。
+
+電商示例使用 reader 即可驗證凍結的規則與買家分組維度。
+
+```bash
+curl -s -H 'Authorization: Bearer dev-reader-key' \
+  'http://localhost:8000/api/v1/metrics/ecommerce:pay_amount_30d/explain?release=ecommerce@demo-v1'
+```
+
+## 14. M5.4 管理端
+
+術語詳情中的編輯器依類型呈現結構化表單。編輯已發布術語會載入待審預覽，並可查看下游影響與逐欄差異。「版本」頁簽可選擇快照及對照版本。
+
+「實體模型」顯示屬性、主鍵、關係圖與相關指標，支援複合關聯鍵與歷史發布。審核者可在「語義發布」建立或退役標籤，讀者可比較版本、讀取凍結術語及下載 YAML。清單導入支援元模型與字段映射兩種清單。[管理端操作](10-web-console.md#元模型操作)

@@ -1,0 +1,43 @@
+version: 1
+domain: ecommerce
+entities:
+  - code: order
+    name: 订单
+    grain: 一行一笔订单
+    primary_dataset: demo_dw:dw.dwd_order
+    attributes:
+      - {code: order.id, name: 订单编号, kind: identifier, data_type: integer, is_key: true}
+      - {code: order.buyer_id, name: 订单买家编号, kind: identifier, data_type: integer}
+      - {code: order.status, name: 订单状态, kind: dimension, data_type: string}
+      - {code: order.pay_amt, name: 订单实付金额, kind: measure, data_type: decimal, unit: 元}
+      - {code: order.pay_time, name: 支付时间, kind: time, data_type: datetime, time_grains: [day, month]}
+  - code: buyer
+    name: 买家
+    grain: 一行一位买家
+    primary_dataset: demo_dw:dw.dim_customer
+    attributes:
+      - {code: buyer.id, name: 买家编号, kind: identifier, data_type: integer, is_key: true}
+      - {code: buyer.level, name: 会员等级, kind: dimension, data_type: string}
+entity_relations:
+  - from: order
+    to: buyer
+    name: placed_by
+    cardinality: many_to_one
+    join_keys: [{from: order.buyer_id, to: buyer.id}]
+time_expressions:
+  - {code: last_30_days, name: 近三十天, definition: 含基准日在内的最近 30 个自然日}
+rules:
+  - code: paid_order
+    name: 已支付订单
+    kind: filter
+    entity: order
+    condition: {attr: order.status, op: in, values: [PAID, SHIPPED, DONE]}
+metrics:
+  - {code: pay_amount, name: 支付金额, kind: atomic, measure: order.pay_amt, aggregation: sum,
+     dimensions: [order.status, buyer.level], default_time_grain: day, unit: 元}
+  - {code: pay_buyers, name: 支付买家数, kind: atomic, measure: order.buyer_id, aggregation: count_distinct,
+     dimensions: [buyer.level], unit: 人}
+  - {code: pay_amount_30d, name: 近三十天已支付金额, kind: derived, base: pay_amount,
+     time_period: last_30_days, modifiers: [paid_order], unit: 元}
+  - {code: avg_order_value, name: 客单价, kind: composite, formula: "{pay_amount} / {pay_buyers}",
+     definition: 支付金额除以去重支付买家数, unit: 元/人}

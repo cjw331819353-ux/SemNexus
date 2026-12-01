@@ -3,6 +3,7 @@
 
 ## 流程
 1. 收集所有 accepted entity 的 `term.id`。只使用 `kind` 為 `table` / `view` 的綁定；`kind = api` 的按 `api` 指南處理。
+   對帶有結構化定義的指標，先調用 `explain_metric`。派生指標的限定條件必須來自返回的規則與時間週期；缺少綁定時請用戶補充。
 2. 用戶指定了數據集，或綁定分布在多張表時，調用 `get_field_mapping(term_ids=[...], dataset="source:schema.table")`。
    需要表的其他列（關聯鍵、分區字段）時調用 `get_dataset(dataset="source:schema.table")` 查看表結構。
 3. 組裝 SQL：

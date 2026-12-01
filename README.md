@@ -44,6 +44,8 @@ curl -s localhost:8000/api/v1/normalize \
 
 引擎離線時，`POST /api/v1/search` 改用已發布名稱、別名和 PostgreSQL 全文索引，響應包含 `degraded: true`。管理端和 MCP 會顯示降級提示。`/normalize` 與 `/resolve` 此時返回 503。已提交的索引事件由 Go worker 在引擎恢復後補建。
 
+`make seed` 也會建立 `ecommerce@demo-v1`。可用 `GET /api/v1/metrics/ecommerce:pay_amount_30d/explain?release=ecommerce@demo-v1` 查看近三十天支付金額的度量、規則、時間週期與物理字段。[電商元模型與查詢示例](docs/11-semantic-metamodel.md#8-電商演示模型) · [管理端建模與發布](docs/10-web-console.md#元模型操作)
+
 ## 接入物理數據源（數據綁定層）
 
 支持 **MySQL、StarRocks、Oracle** 三種數據庫與 **OpenAPI** 接口。`make seed` 已演示完整流程：註冊 MySQL 數據源 `demo_dw`（Compose 的 `warehouse`）與 OpenAPI 數據源 `trade_api` → 同步表結構 / 接口 → 導入映射清單 [`scripts/demo/bindings.yaml`](scripts/demo/bindings.yaml)。接入自己的數據源：

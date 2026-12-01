@@ -504,15 +504,17 @@ type MetricBrief struct {
 
 // EntityModelOut 一個實體的完整模型：實體本身、屬性、關係、以它為主體的指標與規則。
 type EntityModelOut struct {
-	Entity     *TermOut             `json:"entity"`
-	Attributes []*TermOut           `json:"attributes"`
-	Relations  []*EntityRelationOut `json:"relations"`
-	Metrics    []MetricBrief        `json:"metrics"`
-	Rules      []*TermRefOut        `json:"rules"`
+	Release           string               `json:"release,omitempty"`
+	RelationsRecorded *bool                `json:"relations_recorded,omitempty"`
+	Entity            *TermOut             `json:"entity"`
+	Attributes        []*TermOut           `json:"attributes"`
+	Relations         []*EntityRelationOut `json:"relations"`
+	Metrics           []MetricBrief        `json:"metrics"`
+	Rules             []*TermRefOut        `json:"rules"`
 }
 
 // EntityModel 讀取實體模型。指標包括：度量屬於該實體的原子指標，以及以這些原子指標為基礎的派生指標。
-func (s *Service) EntityModel(ctx context.Context, tx pgx.Tx, ref string) (*EntityModelOut, error) {
+func (s *Service) EntityModel(ctx context.Context, tx pgx.Tx, ref string, publishedOnly bool) (*EntityModelOut, error) {
 	id, err := s.ResolveTermRef(ctx, tx, ref, "entity")
 	if err != nil {
 		return nil, err
@@ -520,6 +522,9 @@ func (s *Service) EntityModel(ctx context.Context, tx pgx.Tx, ref string) (*Enti
 	out := &EntityModelOut{Attributes: []*TermOut{}, Metrics: []MetricBrief{}, Rules: []*TermRefOut{}}
 	if out.Entity, err = s.TermWithSpec(ctx, tx, id); err != nil {
 		return nil, err
+	}
+	if publishedOnly && out.Entity.Status != "published" {
+		return nil, domain.NotFound("實體尚未發布：%s", ref)
 	}
 	attrs, err := int64Column(ctx, tx, `SELECT a.term_id FROM attribute_def a JOIN term t ON t.id = a.term_id
 		WHERE a.entity_term_id = $1 ORDER BY a.is_key DESC, t.code`, id)
@@ -575,6 +580,22 @@ func (s *Service) EntityModel(ctx context.Context, tx pgx.Tx, ref string) (*Enti
 		}
 	}
 	out.Rules = refsOf(m, rules...)
+	if publishedOnly {
+		out.Entity.Revision = nil
+		if spec, ok := out.Entity.Spec.(*EntitySpecOut); ok {
+			spec.Keys = slices.DeleteFunc(spec.Keys, func(t *TermRefOut) bool { return t.Status != "published" })
+		}
+		out.Attributes = slices.DeleteFunc(out.Attributes, func(t *TermOut) bool { t.Revision = nil; return t.Status != "published" })
+		out.Metrics = slices.DeleteFunc(out.Metrics, func(t MetricBrief) bool { return t.Status != "published" })
+		out.Rules = slices.DeleteFunc(out.Rules, func(t *TermRefOut) bool { return t.Status != "published" })
+		out.Relations = slices.DeleteFunc(out.Relations, func(r *EntityRelationOut) bool {
+			if r.From.Status != "published" || r.To.Status != "published" {
+				return true
+			}
+			return slices.ContainsFunc(r.JoinKeys, func(k JoinKeyOut) bool { return k.From.Status != "published" || k.To.Status != "published" })
+		})
+	}
+
 	return out, nil
 }
 

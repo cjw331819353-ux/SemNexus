@@ -1,10 +1,10 @@
 import { CheckOutlined, EyeOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Input, Space, Table, Tag } from "antd";
+import { Alert, App, Button, Input, Segmented, Space, Table, Tag } from "antd";
 import { useState } from "react";
 import { ApiError, request } from "../api/client";
 import { errorText } from "../api/hooks";
 import type { ManifestItem, ManifestResult } from "../api/types";
-import { PageHeader } from "../components/common";
+import { PageHeader, TERM_TYPE_TEXT } from "../components/common";
 
 const SAMPLE = `version: 1
 bindings:
@@ -26,6 +26,22 @@ bindings:
     values: [VIP3, VIP4]
 `;
 
+const MODEL_SAMPLE = `version: 1
+domain: ecommerce
+entities:
+  - code: invoice
+    name: 發票
+    grain: 每張發票一筆
+    attributes:
+      - {code: invoice.id, name: 發票編號, kind: identifier, data_type: integer, is_key: true}
+      - {code: invoice.amount, name: 發票金額, kind: measure, data_type: decimal}
+metrics:
+  - {code: invoice_total, name: 發票總額, kind: atomic, measure: invoice.amount, aggregation: sum}
+`;
+
+type ImportRow = Omit<ManifestItem, "kind"> & { kind: string; code?: string };
+type ImportResult = Omit<ManifestResult, "items"> & { items: ImportRow[]; detail?: string };
+
 const ACTION_TAG: Record<ManifestItem["action"], { color: string; text: string }> = {
   create: { color: "success", text: "新增" },
   update: { color: "processing", text: "更新" },
@@ -34,13 +50,15 @@ const ACTION_TAG: Record<ManifestItem["action"], { color: string; text: string }
 };
 
 /**
- * 映射導入頁：粘貼 YAML 清單，先預演查看計劃，再正式導入。
+ * 清單導入頁支援元模型與字段映射，可預演變動，再正式套用。
  * 任意一條出錯時整批不落庫，後端返回 422 和逐條結果，這裡統一展示。
  */
-export default function ImportPage() {
+export default function ImportPage({ writable }: { writable: boolean }) {
   const { message } = App.useApp();
-  const [text, setText] = useState(SAMPLE);
-  const [result, setResult] = useState<ManifestResult>();
+  const [mode, setMode] = useState<"bindings" | "metamodel">("bindings");
+  const [drafts, setDrafts] = useState({ bindings: SAMPLE, metamodel: MODEL_SAMPLE });
+  const text = drafts[mode];
+  const [result, setResult] = useState<ImportResult>();
   const [err, setErr] = useState<string>();
   const [loading, setLoading] = useState<"dry" | "apply">();
 
@@ -49,7 +67,7 @@ export default function ImportPage() {
     setLoading(dryRun ? "dry" : "apply");
     setErr(undefined);
     try {
-      const r = await request<ManifestResult>("POST", "/bindings:import", {
+      const r = await request<ImportResult>("POST", `/${mode}:import`, {
         raw: text,
         contentType: "application/yaml",
         query: { dry_run: dryRun },
@@ -59,7 +77,7 @@ export default function ImportPage() {
     } catch (e) {
       // 422 的響應體就是逐條結果
       if (e instanceof ApiError && e.status === 422 && e.body && typeof e.body === "object" && "items" in e.body) {
-        setResult(e.body as ManifestResult);
+        setResult(e.body as ImportResult);
       } else {
         setResult(undefined);
         setErr(errorText(e));
@@ -71,18 +89,56 @@ export default function ImportPage() {
 
   return (
     <div className="page">
-      <PageHeader title="映射導入" desc="以聲明式清單批量維護「術語 → 表字段 / API 字段」的映射；冪等，可重複導入" />
+      <PageHeader title="清單導入" />
+      <Segmented
+        disabled={!!loading}
+        aria-label="清單類型"
+        options={[
+          { value: "bindings", label: "字段映射" },
+          { value: "metamodel", label: "元模型" },
+        ]}
+        value={mode}
+        onChange={(v) => {
+          setMode(v as typeof mode);
+          setResult(undefined);
+          setErr(undefined);
+        }}
+      />
       <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <Input.TextArea className="mono" value={text} onChange={(e) => setText(e.target.value)} autoSize={{ minRows: 14, maxRows: 28 }} />
+        <Input.TextArea
+          className="mono"
+          value={text}
+          aria-label="YAML 清單"
+          disabled={!!loading}
+          onChange={(e) => {
+            setDrafts({ ...drafts, [mode]: e.target.value });
+            setResult(undefined);
+            setErr(undefined);
+          }}
+          autoSize={{ minRows: 14, maxRows: 28 }}
+        />
         <div className="toolbar">
-          <Button icon={<EyeOutlined />} loading={loading === "dry"} onClick={() => submit(true)}>
+          <Button
+            disabled={!writable || loading === "apply"}
+            icon={<EyeOutlined />}
+            loading={loading === "dry"}
+            onClick={() => submit(true)}
+          >
             預演（dry-run）
           </Button>
-          <Button type="primary" icon={<CheckOutlined />} loading={loading === "apply"} onClick={() => submit(false)}>
+          <Button
+            disabled={!writable || loading === "dry"}
+            type="primary"
+            icon={<CheckOutlined />}
+            loading={loading === "apply"}
+            onClick={() => submit(false)}
+          >
             導入
           </Button>
           <span className="muted" style={{ fontSize: 12 }}>
-            字段綁定按（術語, 字段, role）匹配，值映射按（術語, 字段）匹配；已存在則更新
+            {mode === "metamodel"
+              ? "新對象會儲存為草稿，已發布術語的變更會進入待審修訂。"
+              : "字段綁定按術語、字段與角色匹配，值映射按術語與字段匹配。"}
           </span>
         </div>
       </div>
@@ -91,7 +147,12 @@ export default function ImportPage() {
         <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <Space wrap>
             {result.errors ? (
-              <Alert type="error" showIcon message={`${result.errors} 條有誤，整批未導入`} />
+              <Alert
+                type="error"
+                showIcon
+                message={`${result.errors} 條有誤，整批未導入`}
+                description={result.detail}
+              />
             ) : result.dry_run ? (
               <Alert type="info" showIcon message="預演結果（未落庫）" />
             ) : (
@@ -101,23 +162,46 @@ export default function ImportPage() {
             <Tag color="processing">更新 {result.updated}</Tag>
             <Tag>未變 {result.unchanged}</Tag>
           </Space>
-          <Table<ManifestItem>
+          <Table<ImportRow>
             size="small"
-            rowKey="index"
+            rowKey={(r) => (mode === "bindings" ? r.index : r.kind + "/" + r.code)}
             pagination={false}
             dataSource={result.items}
             columns={[
               { title: "#", dataIndex: "index", width: 50 },
-              { title: "術語", dataIndex: "term", render: (v) => <span className="mono">{v}</span> },
-              { title: "目標", dataIndex: "target", render: (v) => <span className="mono">{v}</span> },
-              { title: "類型", dataIndex: "kind", width: 120, render: (v) => (v === "field_binding" ? "字段綁定" : "值映射") },
+              {
+                title: "術語",
+                dataIndex: mode === "metamodel" ? "code" : "term",
+                render: (v) => <span className="mono">{v}</span>,
+              },
+              {
+                title: "目標",
+                hidden: mode === "metamodel",
+                dataIndex: "target",
+                render: (v) => <span className="mono">{v}</span>,
+              },
+              {
+                title: "類型",
+                dataIndex: "kind",
+                width: 120,
+                render: (v) =>
+                  v === "field_binding"
+                    ? "字段綁定"
+                    : v === "value_mapping"
+                      ? "值映射"
+                      : v === "entity_relation"
+                        ? "實體關係"
+                        : (TERM_TYPE_TEXT[v] ?? v),
+              },
               {
                 title: "結果",
                 width: 260,
                 render: (_, r) => (
                   <Space direction="vertical" size={2}>
                     <Tag color={ACTION_TAG[r.action].color}>{ACTION_TAG[r.action].text}</Tag>
-                    {r.error && <span style={{ color: "var(--ant-color-error, #d14343)", fontSize: 12 }}>{r.error}</span>}
+                    {r.error && (
+                      <span style={{ color: "var(--ant-color-error, #d14343)", fontSize: 12 }}>{r.error}</span>
+                    )}
                   </Space>
                 ),
               },

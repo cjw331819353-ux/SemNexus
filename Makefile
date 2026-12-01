@@ -50,6 +50,7 @@ migrate:
 	$(COMPOSE) run --rm migrate
 
 seed:
+	@$(COMPOSE) exec -T warehouse sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" exec mysql -uroot' < scripts/demo/order_schema.sql
 	@SEMNEXUS_API_KEY="$${SEMNEXUS_SEED_API_KEY:-dev-admin-key}" $(COMPOSE) run --rm -e SEMNEXUS_BASE_URL=http://gateway/api/v1 -e SEMNEXUS_API_KEY \
 		engine python scripts/seed_demo.py
 

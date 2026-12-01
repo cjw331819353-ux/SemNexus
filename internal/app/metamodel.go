@@ -631,6 +631,10 @@ func saveMetricSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 		return err
 	}
 	d.Additivity = sr.str("additivity", domain.Additivities, 0)
+	// GET 返回推導後的值；讀取整份 spec 後回寫時仍沿用推導規則。
+	if inferred := sr.boolean("additivity_inferred"); inferred != nil && *inferred {
+		d.Additivity = nil
+	}
 	d.DefaultTimeGrain = sr.str("default_time_grain", domain.TimeGrains, 0)
 	d.Unit = sr.str("unit", nil, 32)
 	d.Format = sr.str("format", nil, 32)
@@ -790,20 +794,21 @@ type AttributeSpecOut struct {
 
 // MetricSpecOut 指標的結構化定義；additivity 未顯式指定時給出推導值。
 type MetricSpecOut struct {
-	Kind             string        `json:"kind"`
-	Measure          *TermRefOut   `json:"measure,omitempty"`
-	Aggregation      *string       `json:"aggregation,omitempty"`
-	Base             *TermRefOut   `json:"base,omitempty"`
-	TimePeriod       *TermRefOut   `json:"time_period,omitempty"`
-	Modifiers        []*TermRefOut `json:"modifiers,omitempty"`
-	Formula          *string       `json:"formula,omitempty"`
-	FormulaRefs      []*TermRefOut `json:"formula_refs,omitempty"`
-	Dimensions       []*TermRefOut `json:"dimensions"`
-	Additivity       *string       `json:"additivity"`
-	DefaultTimeGrain *string       `json:"default_time_grain"`
-	Unit             *string       `json:"unit"`
-	Format           *string       `json:"format"`
-	Direction        *string       `json:"direction"`
+	Kind               string        `json:"kind"`
+	Measure            *TermRefOut   `json:"measure,omitempty"`
+	Aggregation        *string       `json:"aggregation,omitempty"`
+	Base               *TermRefOut   `json:"base,omitempty"`
+	TimePeriod         *TermRefOut   `json:"time_period,omitempty"`
+	Modifiers          []*TermRefOut `json:"modifiers,omitempty"`
+	Formula            *string       `json:"formula,omitempty"`
+	FormulaRefs        []*TermRefOut `json:"formula_refs,omitempty"`
+	Dimensions         []*TermRefOut `json:"dimensions"`
+	Additivity         *string       `json:"additivity"`
+	AdditivityInferred bool          `json:"additivity_inferred,omitempty"` // 自動推導值在下次編輯時繼續由口徑推導。
+	DefaultTimeGrain   *string       `json:"default_time_grain"`
+	Unit               *string       `json:"unit"`
+	Format             *string       `json:"format"`
+	Direction          *string       `json:"direction"`
 }
 
 // RuleSpecOut 規則的結構化定義；條件樹中的引用展開為術語摘要。
@@ -921,7 +926,7 @@ func (s *Service) metricSpecOut(ctx context.Context, tx pgx.Tx, t *TermOut) (any
 	}
 	out := &MetricSpecOut{Kind: d.Kind, Measure: refOf(m, d.Measure), Aggregation: d.Aggregation,
 		Base: refOf(m, d.Base), TimePeriod: refOf(m, d.TimePeriod), Formula: d.Formula,
-		Dimensions: refsOf(m, d.Dimensions...), Additivity: additivity, DefaultTimeGrain: d.DefaultTimeGrain,
+		Dimensions: refsOf(m, d.Dimensions...), Additivity: additivity, AdditivityInferred: d.Additivity == nil && additivity != nil, DefaultTimeGrain: d.DefaultTimeGrain,
 		Unit: d.Unit, Format: d.Format, Direction: d.Direction}
 	switch d.Kind {
 	case "derived":
@@ -973,16 +978,28 @@ func idsOf(ids ...*int64) []int64 {
 	return out
 }
 
-// collectConditionIDs 收集存儲形態條件樹中 attr / term 引用的 term id。
+// collectConditionIDs 收集條件樹的 attr / term 引用，支援存儲 id、即時摘要與快照 JSON。
 func collectConditionIDs(v any, out *[]int64) {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, child := range x {
-			if f, ok := child.(float64); ok && (k == "attr" || k == "term") {
-				*out = append(*out, int64(f))
-				continue
+			switch k {
+			case "attr", "term":
+				var id int64
+				switch ref := child.(type) {
+				case *TermRefOut:
+					id = ref.ID
+				case map[string]any:
+					id = toID(ref["id"])
+				default:
+					id = toID(child)
+				}
+				if id > 0 {
+					*out = append(*out, id)
+				}
+			case "and", "or", "not":
+				collectConditionIDs(child, out)
 			}
-			collectConditionIDs(child, out)
 		}
 	case []any:
 		for _, child := range x {

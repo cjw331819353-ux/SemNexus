@@ -3,6 +3,8 @@
  * 只聲明前端用到的字段。
  */
 
+import type { Revision, Spec } from "./metamodel";
+
 export type TermStatus = "draft" | "in_review" | "published" | "deprecated";
 export type TermType =
   | "metric"
@@ -49,6 +51,8 @@ export interface Term {
   owner: string | null;
   status: TermStatus;
   version: number;
+  spec?: Spec;
+  revision?: Revision;
   replaced_by: number | null;
 }
 

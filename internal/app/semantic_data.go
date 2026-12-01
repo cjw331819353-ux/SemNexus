@@ -25,9 +25,15 @@ type searchScope struct {
 }
 
 // scope 驗證域與數據集引用，並取得此次語義請求共用的已提交詞典版本。
-func (s *Service) scope(ctx context.Context, tx pgx.Tx, codes []string, dataset string) (searchScope, error) {
+func (s *Service) scope(ctx context.Context, tx pgx.Tx, codes []string, dataset, release string) (searchScope, error) {
 	var f searchScope
-	err := tx.QueryRow(ctx, "SELECT version FROM lexicon_state WHERE id=1").Scan(&f.Version)
+	var err error
+	if release != "" {
+		f.ReleaseID, err = s.releaseID(ctx, tx, release)
+		f.Version = -f.ReleaseID // 獨立的向量快取空間
+	} else {
+		err = tx.QueryRow(ctx, "SELECT version FROM lexicon_state WHERE id=1").Scan(&f.Version)
+	}
 	if err != nil {
 		return f, err
 	}
@@ -53,7 +59,11 @@ func (s *Service) scope(ctx context.Context, tx pgx.Tx, codes []string, dataset 
 		}
 	}
 	if dataset != "" {
-		f.DatasetID, err = datasetID(ctx, tx, dataset)
+		if f.ReleaseID != 0 {
+			f.DatasetRef, err = releaseDataset(ctx, tx, f.ReleaseID, dataset)
+		} else {
+			f.DatasetID, err = datasetID(ctx, tx, dataset)
+		}
 	}
 	return f, err
 }
@@ -126,6 +136,7 @@ func datasetID(ctx context.Context, tx pgx.Tx, ref string) (int64, error) {
 
 // brief 為查詢公開的術語摘要。搜尋略去空字段，歸一化的完整模型則保留 null。
 type brief struct {
+	Spec       any     `json:"spec,omitempty"`
 	ID         *int64  `json:"id"`
 	Code       string  `json:"code"`
 	Name       string  `json:"name"`
@@ -138,6 +149,9 @@ type brief struct {
 // searchFields 略去搜尋響應內的空欄位，歸一化則直接輸出完整的 brief。
 func (b brief) searchFields() map[string]any {
 	out := map[string]any{"id": b.ID, "code": b.Code, "name": b.Name, "type": b.Type, "domain": b.Domain}
+	if b.Spec != nil {
+		out["spec"] = b.Spec
+	}
 	if b.Subject != nil {
 		out["subject"] = b.Subject
 	}
@@ -148,14 +162,25 @@ func (b brief) searchFields() map[string]any {
 }
 
 // briefs 一次批量讀取仍已發布的候選，避免從舊詞典快照返回已下架的術語。
-func briefs(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]brief, error) {
+func (m *modelReader) briefs(ids []int64) (map[int64]brief, error) {
 	out := map[int64]brief{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT t.id,t.code,t.name,t.term_type,d.code,s.path,t.definition
+	specs, err := m.specSummaries(ids)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT t.id,t.code,t.name,t.term_type,d.code,s.path,t.definition
 		FROM term t JOIN business_domain d ON d.id=t.domain_id LEFT JOIN subject_area s ON s.id=t.subject_id
-		WHERE t.id=ANY($1) AND t.status='published'`, ids)
+		WHERE t.id=ANY($1) AND t.status='published'`
+	args := []any{ids}
+	if m.release != 0 {
+		query = `SELECT id,snapshot#>>'{term,code}',name,term_type,snapshot#>>'{term,domain}',subject_path,snapshot#>>'{term,definition}'
+			FROM release_term WHERE id=ANY($1) AND release_id=$2 AND status='published'`
+		args = append(args, m.release)
+	}
+	rows, err := m.tx.Query(m.ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +190,7 @@ func briefs(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]brief, error
 		if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.Type, &b.Domain, &b.Subject, &b.Definition); err != nil {
 			return nil, err
 		}
+		b.Spec = specs[*b.ID]
 		out[*b.ID] = b
 	}
 	return out, rows.Err()

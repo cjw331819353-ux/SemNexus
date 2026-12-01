@@ -13,6 +13,7 @@
 import logging
 import threading
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -20,7 +21,7 @@ import httpx
 from semnexus_engine.config import get_settings
 from semnexus_engine.nlp.lexicon import LexEntry, Lexicon, TermMeta
 from semnexus_engine.nlp.text import normalize_text
-from semnexus_engine.nlp.tokenizer import get_tokenizer
+from semnexus_engine.nlp.tokenizer import Tokenizer, get_tokenizer
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ def build_lexicon(snapshot: dict[str, Any]) -> Lexicon:
         entries.append(
             LexEntry(
                 term_id=a["term_id"],
-                surface=a["text_norm"],
+                surface=a["text_norm"] if "text_norm" in a else normalize_text(a["text"]),
                 method="alias_exact",
                 alias_type=a.get("alias_type"),
                 scope_domain_id=a.get("scope_domain_id"),
@@ -65,13 +66,14 @@ def build_lexicon(snapshot: dict[str, Any]) -> Lexicon:
     return Lexicon(int(snapshot["version"]), terms, entries, snapshot.get("domains", {}))
 
 
-def http_fetcher() -> dict[str, Any]:
+def http_fetcher(release_id: int | None = None) -> dict[str, Any]:
     """從核心內部接口拉取快照（需要 internal token）。"""
     s = get_settings()
     try:
         resp = httpx.get(
             f"{s.core_url.rstrip('/')}/internal/v1/lexicon",
             headers={"X-Internal-Token": s.internal_token},
+            params={"release_id": release_id} if release_id is not None else {},
             timeout=s.lexicon_fetch_timeout,
         )
         resp.raise_for_status()
@@ -107,3 +109,12 @@ class LexiconCache:
                 self._lex = new
                 log.info("lexicon loaded: version=%s entries=%s", new.version, len(new))
             return self._lex  # type: ignore[return-value]
+
+
+@lru_cache(maxsize=2)
+def release_dictionary(release_id: int) -> tuple[Lexicon, Tokenizer]:
+    """為不可變發布建立獨立的詞典與分詞器，限制常駐數量以控制 jieba 的記憶體用量。"""
+    lex = build_lexicon(http_fetcher(release_id))
+    tokenizer = Tokenizer()
+    tokenizer.sync(lex.words())
+    return lex, tokenizer

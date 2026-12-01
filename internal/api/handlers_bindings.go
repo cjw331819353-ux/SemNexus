@@ -289,7 +289,9 @@ func (s *Server) termContext(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := tx(s, r, func(t pgx.Tx) (*app.TermContext, error) { return s.svc.GetTermContext(r.Context(), t, id) })
+	out, err := tx(s, r, func(t pgx.Tx) (*app.TermContext, error) {
+		return s.svc.TermContextInRelease(r.Context(), t, id, r.URL.Query().Get("release"))
+	})
 	respond(w, r, http.StatusOK, out, err)
 }
 
@@ -399,20 +401,23 @@ func (s *Server) lookupBindings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	release := readRelease(b, r)
 	ids := b.intList("term_ids", true, 1, 100)
 	dataset := deref(b.str("dataset", false, true, 0, 0))
 	if err := b.err(); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	out, err := tx(s, r, func(t pgx.Tx) ([]app.TermBindings, error) { return s.svc.LookupBindings(r.Context(), t, ids, dataset) })
+	out, err := tx(s, r, func(t pgx.Tx) ([]app.TermBindings, error) {
+		return s.svc.LookupBindings(r.Context(), t, ids, dataset, release)
+	})
 	respond(w, r, http.StatusOK, out, err)
 }
 
 // ---------------- 映射清單 ----------------
 
-// parseManifest 解析並校驗映射清單（JSON 或 YAML）。
-func parseManifest(r *http.Request) ([]app.ManifestBinding, error) {
+// manifestBody 將 JSON 或 YAML 清單讀成共用校驗器，兩種格式走相同的欄位校驗。
+func manifestBody(r *http.Request) (*body, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
 	if err != nil {
 		return nil, domain.Invalid("無法讀取請求體")
@@ -429,6 +434,15 @@ func parseManifest(r *http.Request) ([]app.ManifestBinding, error) {
 	b, err := bodyFromBytes(raw)
 	if err != nil {
 		return nil, domain.Invalid("清單無法解析：請求體必須是對象")
+	}
+	return b, nil
+}
+
+// parseManifest 解析並校驗映射清單的版本、映射種類與物理目標。
+func parseManifest(r *http.Request) ([]app.ManifestBinding, error) {
+	b, err := manifestBody(r)
+	if err != nil {
+		return nil, err
 	}
 	if b.has("version") {
 		if v := b.integer("version", false, false); v != nil && *v != 1 {

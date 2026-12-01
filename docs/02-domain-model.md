@@ -50,7 +50,7 @@ erDiagram
 
 ## 3. 表結構（PostgreSQL，核心字段）
 
-> 以下為設計稿；落地版本以 `internal/store/migrations/0001_initial.sql` 為準。與設計稿的差異：
+> 下表記錄基本模型的設計。基礎表與後續元模型、版本、發布的實際結構均以 `internal/store/migrations/` 內的遷移為準。與設計稿的差異：
 > 主題域 `path` 用 `VARCHAR + text_pattern_ops` 前綴索引代替 `ltree`（免裝擴展）；`filter`、`values` 是 SQL 保留字，
 > 列名改為 `filter_expr`、`match_values`（API 字段名不變）；`alias_binding` 唯一約束使用 `NULLS NOT DISTINCT`（PG15+）。
 
@@ -197,6 +197,12 @@ CREATE TABLE outbox (...);            -- 索引同步事件
 CREATE TABLE audit_log (...);         -- 所有寫操作審計
 ```
 
+### 元模型與發布快照
+
+`entity_def`、`attribute_def`、`metric_def`、`rule_def` 以術語 id 保存結構化定義。`term_dependency` 記錄度量、基礎指標、規則與公式引用等依賴。`entity_relation` 記錄實體間的基數與關聯鍵。
+
+`semantic_release` 與 `release_item` 固定一個業務域及其跨域依賴的術語版本。新發布同步凍結可見的實體關係。歷史搜尋索引可依快照重建，舊發布的實體關係紀錄狀態可由 `relations_recorded` 查詢。[元模型遷移與設計](11-semantic-metamodel.md)
+
 ## 4. 術語生命週期
 
 ```mermaid
@@ -205,12 +211,12 @@ stateDiagram-v2
     draft --> in_review: 提交審核
     in_review --> draft: 駁回
     in_review --> published: 域負責人審批
-    published --> in_review: 修改（生成新版本）
+    published --> published: 建立草稿修訂，審批通過後版本加一
     published --> deprecated: 廢棄（可指定 replaced_by）
     deprecated --> [*]
 ```
 
-- 修改已發布術語時，修改先存為待審修訂（`term_revision`），當前發布版繼續對外；修訂審批後才生效、版本 +1，並寫版本快照（`term_version`）。檢索始終讀當前 published 版本，詳見 [11](11-semantic-metamodel.md) 第 12 節。
+- 修改已發布術語時，修改先存為待審修訂（`term_revision`），當前發布版繼續對外；修訂審批後才生效、版本 +1，並寫版本快照（`term_version`）。未指定發布時檢索目前已發布的術語。指定 `release=domain@tag` 時，詞典、索引、綁定與口徑依賴都來自同一次語義發布。[版本與消費模型](11-semantic-metamodel.md)
 - 廢棄術語的別名自動轉綁到 `replaced_by` 術語（審核後生效）。
 
 ## 5. 業務域 / 主題域的設計要點

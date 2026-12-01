@@ -31,6 +31,8 @@ type ValueMappingIn struct {
 
 // TermBindings 一個術語的全部綁定。
 type TermBindings struct {
+	Spec          any           `json:"spec,omitempty"`
+	Release       string        `json:"release,omitempty"`
 	TermID        int64         `json:"term_id"`
 	FieldBindings []bindingJSON `json:"field_bindings"`
 	ValueMappings []bindingJSON `json:"value_mappings"`
@@ -38,10 +40,12 @@ type TermBindings struct {
 
 // TermContext 術語完整上下文：術語、已發布別名、有效綁定。
 type TermContext struct {
-	Term          *TermOut           `json:"term"`
-	Aliases       []*AliasBindingOut `json:"aliases"`
-	FieldBindings []bindingJSON      `json:"field_bindings"`
-	ValueMappings []bindingJSON      `json:"value_mappings"`
+	Release             string             `json:"release,omitempty"`
+	EffectiveDimensions []*TermRefOut      `json:"effective_dimensions,omitempty"`
+	Term                *TermOut           `json:"term"`
+	Aliases             []*AliasBindingOut `json:"aliases"`
+	FieldBindings       []bindingJSON      `json:"field_bindings"`
+	ValueMappings       []bindingJSON      `json:"value_mappings"`
 }
 
 // bindingTarget 是綁定指向的物理位置（與搜索 / 歸一化輸出的 bindings() 一致）。
@@ -236,13 +240,10 @@ func deleteBindingRow(ctx context.Context, tx pgx.Tx, actor domain.Principal, ta
 }
 
 // LookupBindings 批量取術語的有效綁定（NL2SQL 專用），可限定數據集；按請求順序返回，重複 id 合併。
-func (s *Service) LookupBindings(ctx context.Context, tx pgx.Tx, termIDs []int64, dataset string) ([]TermBindings, error) {
-	var dsID int64
-	if dataset != "" {
-		var err error
-		if dsID, err = datasetID(ctx, tx, dataset); err != nil {
-			return nil, err
-		}
+func (s *Service) LookupBindings(ctx context.Context, tx pgx.Tx, termIDs []int64, dataset, release string) ([]TermBindings, error) {
+	f, err := s.scope(ctx, tx, nil, dataset, release)
+	if err != nil {
+		return nil, err
 	}
 	var ids []int64
 	for _, id := range termIDs {
@@ -250,24 +251,33 @@ func (s *Service) LookupBindings(ctx context.Context, tx pgx.Tx, termIDs []int64
 			ids = append(ids, id)
 		}
 	}
-	bound, err := bindings(ctx, tx, ids, dsID, true)
+	m := s.newModelReader(ctx, tx, f.ReleaseID)
+	specs, err := m.specSummaries(ids)
+	if err != nil {
+		return nil, err
+	}
+	bound, err := f.queryBindings(ctx, tx, ids, true)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]TermBindings, 0, len(ids))
 	for _, id := range ids {
-		b := bound[id]
-		out = append(out, TermBindings{TermID: id, FieldBindings: b.Fields, ValueMappings: b.Values})
+		b, ok := bound[id]
+		if f.ReleaseID != 0 && !ok {
+			return nil, domain.NotFound("術語 %d 不在發布 %s 中", id, release)
+		}
+		out = append(out, TermBindings{Spec: specs[id], Release: release, TermID: id, FieldBindings: b.Fields, ValueMappings: b.Values})
 	}
 	return out, nil
 }
 
 // GetTermContext 術語完整上下文：術語、已發布別名、有效綁定。
 func (s *Service) GetTermContext(ctx context.Context, tx pgx.Tx, termID int64) (*TermContext, error) {
-	t, err := s.GetTerm(ctx, tx, termID)
+	t, err := s.TermWithSpec(ctx, tx, termID)
 	if err != nil {
 		return nil, err
 	}
+	t.Revision = nil // 消費上下文只展開目前的術語及 spec。
 	all, err := s.ListAliases(ctx, tx, termID)
 	if err != nil {
 		return nil, err
@@ -284,4 +294,17 @@ func (s *Service) GetTermContext(ctx context.Context, tx pgx.Tx, termID int64) (
 	}
 	b := bound[termID]
 	return &TermContext{Term: t, Aliases: published, FieldBindings: b.Fields, ValueMappings: b.Values}, nil
+}
+
+// TermContextInRelease 讀取完整的凍結術語，以相同界面供 SDK 與 MCP 消費。
+func (s *Service) TermContextInRelease(ctx context.Context, tx pgx.Tx, id int64, release string) (*TermContext, error) {
+	rid, err := s.releaseID(ctx, tx, release)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.newModelReader(ctx, tx, rid).context(id)
+	if err == nil {
+		out.Release = release
+	}
+	return out, err
 }

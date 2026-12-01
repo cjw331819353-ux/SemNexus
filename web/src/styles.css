@@ -263,3 +263,47 @@ body,
   .endpoint-editor { padding: var(--gap); }
   .source-form .ant-radio-group { display: flex; flex-wrap: wrap; gap: 4px 0; }
 }
+
+/* 元模型編輯、關聯鍵與發布面板沿用管理端間距和表單控制項尺寸。 */
+.model-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); column-gap: var(--gap); }
+.model-stack, .model-section, .condition-node, .relation-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); min-width: 0; }
+.model-section, .model-impact { margin: 12px 0 20px; }
+.model-impact { display: grid; gap: 8px; }
+.model-heading, .join-pair, .condition-child, .relation-path { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.model-heading { justify-content: space-between; }
+.model-heading h2, .model-stack h2, .card-grid .panel h2 { margin: 0; font-size: 17px; }
+.model-stack .kv { margin: 0; }
+.model-stack summary { cursor: pointer; font-weight: 600; }
+.model-stack .ant-select, .condition-node .ant-select { min-width: 116px; }
+.ref-select { min-width: 170px; flex: 1 1 200px; max-width: 420px; }
+.toolbar > .ant-select[aria-label="模型發布"] { min-width: 150px; }
+.condition-node, .relation-row { padding: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+.condition-child > .condition-node, .join-pair > .ant-form-item { flex: 1 1 180px; min-width: 0; }
+.relation-path { gap: 8px; }
+.relation-edge { min-width: 70px; border-bottom: 1px solid var(--primary); display: grid; justify-items: center; font-size: 13px; }
+.relation-edge span { color: var(--text-2); }
+.join-code { display: block; overflow-wrap: anywhere; }
+.model-json { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 12px; border-radius: 8px; max-height: 55vh; overflow: auto; margin: 8px 0; }
+.join-pair { align-items: baseline; }
+
+/* 窄螢幕用抽屜導航，表格的橫向捲動限制在各自面板內。 */
+.mobile-menu-button { display: none; }
+.model-stack > *, .relation-row > * { min-width: 0; }
+@media (max-width: 767px) {
+  .console-sider { display: none; }
+  .console-header { padding: 0 12px !important; gap: 8px !important; }
+  .mobile-menu-button { display: inline-flex; margin-right: auto; }
+  .console-docs-label { display: none; }
+  .account-identity { min-width: 0; }
+  .account-name { display: block; max-width: 23vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* 模型概覽按可用空間分欄，屬性與關係面板在同一橫列時共用列高。 */
+.entity-workspace, .entity-facts, .model-filters { display: grid; gap: var(--gap); }
+.entity-workspace { grid-template-columns: repeat(auto-fit, minmax(min(100%, 450px), 1fr)); }
+.entity-workspace > .panel { align-content: start; }
+.entity-facts, .model-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); }
+.entity-facts { margin: 0; }
+.entity-facts dt { color: var(--text-2); }
+.entity-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 550; }
+.model-filters > .ant-select { width: 100%; max-width: none; min-width: 0 !important; }

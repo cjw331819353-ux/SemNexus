@@ -3,7 +3,8 @@
 1. 業務域 / 主題域 / 術語 / 黑話
 2. 註冊演示數倉（docker-compose 的 MySQL 服務 warehouse，庫 dw、crm）為 SQL 數據源 demo_dw 並同步表結構
 3. 註冊 OpenAPI 數據源 trade_api（內聯 scripts/demo/trade_api.yaml）並同步接口
-4. 導入映射清單 scripts/demo/bindings.yaml（術語 → 表字段 / API 字段）
+4. 導入元模型草稿，補齊物理綁定，按依賴順序審批並凍結 ecommerce@demo-v1
+5. 導入映射清單 scripts/demo/bindings.yaml（術語 → 表字段 / API 字段）
 
     make seed
     # 或：SEMNEXUS_BASE_URL=... SEMNEXUS_API_KEY=dev-admin-key uv run python scripts/seed_demo.py
@@ -22,6 +23,7 @@ DEMO = Path(__file__).parent / "demo"
 
 
 def ignore_conflict(fn, *a, **kw):
+    """略過已存在的演示資源，其他 REST 錯誤保留給操作者。"""
     try:
         return fn(*a, **kw)
     except SemNexusError as e:
@@ -135,19 +137,30 @@ TERMS = [
 ]
 
 
+def publish_demo_term(c: SemNexusClient, term_id: int, *, updated: bool = False) -> None:
+    """欄位映射齊備後才寫審批快照。重跑時只推進草稿或這次匯入實際更新的修訂。"""
+    term = c.request("GET", f"/terms/{term_id}")
+    state = term["status"]
+    if state == "published" and updated:
+        state = term["revision"]["status"]
+    if state == "draft":
+        c.transition(term_id, "submit")
+        state = "in_review"
+    if state == "in_review":
+        c.transition(term_id, "approve")
+
+
 def main() -> None:
+    """匯入域、來源、模型與映射，發布前建立完整快照，再以讀取接口驗證示例。"""
     with SemNexusClient() as c:
         for code, name, desc in DOMAINS:
             ignore_conflict(c.create_domain, code, name, description=desc)
         for d, code, name, parent in SUBJECTS:
             ignore_conflict(c.create_subject, d, code, name, parent)
+        base_terms = []
         for t in TERMS:
-            created = ignore_conflict(c.create_term, **t)
-            if created is None:
-                print(f"skip  term {t['domain']}/{t['code']}（已存在）")
-                continue
-            c.publish(created["id"])
-            print(f"ok    term {t['domain']}/{t['code']} → #{created['id']}")
+            term = ignore_conflict(c.create_term, **t) or c.find_term(t["domain"], t["code"])
+            base_terms.append(term["id"])
 
         ignore_conflict(
             c.create_datasource,
@@ -177,8 +190,24 @@ def main() -> None:
                 + (f"，错误：{run['error']}" if run["error"] else "")
             )
 
+        model = c.import_metamodel((DEMO / "metamodel.yaml").read_text(encoding="utf-8"))
+        print(f"model 新增 {model['created']}，更新 {model['updated']}，未变 {model['unchanged']}")
         res = c.import_bindings((DEMO / "bindings.yaml").read_text(encoding="utf-8"))
         print(f"bind  新增 {res['created']}，更新 {res['updated']}，未变 {res['unchanged']}")
+
+        for term_id in base_terms:
+            publish_demo_term(c, term_id)
+        for item in model["items"]:
+            if item["kind"] != "entity_relation":
+                publish_demo_term(c, item["id"], updated=item["action"] == "update")
+        ignore_conflict(c.request, "POST", "/domains/ecommerce/releases", json={"tag": "demo-v1"})
+        for code in ("pay_amount", "pay_buyers", "pay_amount_30d", "avg_order_value"):
+            explanation = c.explain_metric(f"ecommerce:{code}", release="ecommerce@demo-v1")
+            if not explanation["modeled"]:
+                raise RuntimeError(f"示例指標沒有定義：{code}")
+            print(
+                f"model {code} · {explanation['release']} · {len(explanation['nodes'])} 個口徑節點"
+            )
 
 
 if __name__ == "__main__":

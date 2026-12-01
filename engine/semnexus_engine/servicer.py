@@ -8,11 +8,11 @@ import grpc
 from semnexus_engine import __version__
 from semnexus_engine.config import get_settings
 from semnexus_engine.dictionary import TermFilter, dict_search
-from semnexus_engine.lexicon_cache import LexiconCache, LexiconUnavailable
+from semnexus_engine.lexicon_cache import LexiconCache, LexiconUnavailable, release_dictionary
 from semnexus_engine.nlp.embedding import get_embedder
 from semnexus_engine.nlp.lexicon import Lexicon
 from semnexus_engine.nlp.text import has_cjk, normalize_text, to_pinyin
-from semnexus_engine.nlp.tokenizer import get_tokenizer
+from semnexus_engine.nlp.tokenizer import Tokenizer, get_tokenizer
 from semnexus_engine.normalize.disambiguate import Candidate
 from semnexus_engine.normalize.pipeline import (
     Entity,
@@ -99,19 +99,25 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
         self.settings = get_settings()
 
     # ---- 工具 ----
-    def _lexicon(self, version: int, context: grpc.ServicerContext) -> Lexicon:
+    def _dictionary(
+        self, version: int, context: grpc.ServicerContext
+    ) -> tuple[Lexicon | None, Tokenizer]:
         """取指定版本的詞典；核心不可達時返回 UNAVAILABLE。"""
         try:
-            return self.lexicons.get(version)
+            release = dict(context.invocation_metadata()).get("semnexus-release-id")
+            if release is not None:
+                return release_dictionary(int(release))
+            lex = self.lexicons.get(version) if version >= 0 else self.lexicons.current
+            return lex, get_tokenizer()
         except LexiconUnavailable as e:
             context.abort(grpc.StatusCode.UNAVAILABLE, str(e))
             raise  # abort 會拋出，這行只為類型檢查
 
-    def _pipeline(self, lex: Lexicon) -> NormalizePipeline:
+    def _pipeline(self, lex: Lexicon, tokenizer: Tokenizer) -> NormalizePipeline:
         s = self.settings
         return NormalizePipeline(
             lex,
-            get_tokenizer(),
+            tokenizer,
             None,
             auto_threshold=s.auto_accept_threshold,
             margin=s.auto_accept_margin,
@@ -125,12 +131,7 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
     def Analyze(self, request, context):
         """歸一化 + 檢索分詞 + 拼音。分詞前確保詞典是最新版本（業務詞不被切碎）。"""
         # 只要歸一化 / 拼音時（version < 0）不拉取詞典，避免寫路徑依賴詞典可用
-        lex = (
-            self._lexicon(request.lexicon_version, context)
-            if request.lexicon_version >= 0
-            else self.lexicons.current
-        )
-        tok = get_tokenizer()
+        lex, tok = self._dictionary(request.lexicon_version, context)
         items = []
         for t in request.texts:
             norm = normalize_text(t)
@@ -159,7 +160,7 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
         )
 
     def DictSearch(self, request, context):
-        lex = self._lexicon(request.lexicon_version, context)
+        lex, tokenizer = self._dictionary(request.lexicon_version, context)
         f = request.filter
         flt = TermFilter(
             domain_ids=set(f.domain_ids) if f.has_domain_filter else None,
@@ -175,12 +176,12 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
         )
 
     def Extract(self, request, context):
-        lex = self._lexicon(request.lexicon_version, context)
+        lex, tokenizer = self._dictionary(request.lexicon_version, context)
         try:
             today = date.fromisoformat(request.today) if request.today else date.today()
         except ValueError:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"today 不是 ISO 日期：{request.today}")
-        ex = self._pipeline(lex).extract(request.text, today)
+        ex = self._pipeline(lex, tokenizer).extract(request.text, today)
         return pb.ExtractResponse(
             normalized=ex.norm,
             entities=[_entity_to_pb(e) for e in ex.entities],
@@ -189,7 +190,7 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
         )
 
     def Rank(self, request, context):
-        lex = self._lexicon(request.lexicon_version, context)
+        lex, tokenizer = self._dictionary(request.lexicon_version, context)
         entities = [_entity_from_pb(e) for e in request.entities]
         fallback = [
             (
@@ -203,7 +204,7 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
             )
             for r in request.fallback_results
         ]
-        ranked, unmatched = self._pipeline(lex).rank(
+        ranked, unmatched = self._pipeline(lex, tokenizer).rank(
             entities, fallback, set(request.request_domain_ids)
         )
         return pb.RankResponse(

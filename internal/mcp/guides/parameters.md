@@ -1,7 +1,8 @@
 ## 通用參數
 | 參數 | 格式 | 來源 / 說明 |
 |------|------|------------|
-| `domain` | 業務域 code，小寫，如 `ecommerce` | `list_domains` 返回的 `code`；為空時用服務端默認域（若配置），否則全域 |
+| `release` | `domain@tag`，例如 `ecommerce@demo-v1` | 查同一份歷史報表時，將它傳給每次術語、指標、實體及綁定查詢 |
+| `domain` | 業務域 code，小寫，如 `ecommerce` | `list_domains` 返回的 `code`；指定發布時可用來進一步限域。未指定發布時，預設採部署配置的業務域或全域 |
 | `subject` | 主題域 path，如 `ecommerce.trade` | `list_domains` 返回的 `subjects[].path`；匹配整棵子樹 |
 | `dataset` | `source:schema.table`（推薦）、`schema.table`、`table`；API 為 `source:operationId` | 直接使用綁定返回的 `dataset` 值；不唯一時會報錯並列出候選 |
 | `term_type` | `metric` 指標 / `dimension` 維度 / `attribute` 實體屬性 / `dim_value` 維度取值 / `entity` 實體 / `rule` 業務規則 / `time_expr` 時間 / `concept` 概念 | |

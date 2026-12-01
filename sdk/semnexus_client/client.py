@@ -73,6 +73,7 @@ class SemNexusClient:
         top_k: int = 5,
         include: list[str] | None = None,
         rerank: bool = False,
+        release: str | None = None,
     ) -> dict:
         body = _clean(
             {
@@ -84,6 +85,7 @@ class SemNexusClient:
                 "top_k": top_k,
                 "include": include,
                 "rerank": rerank,
+                "release": release,
             }
         )
         return self.request("POST", "/search", json=body)
@@ -95,32 +97,65 @@ class SemNexusClient:
         domain: str | None = None,
         dataset: str | None = None,
         today: str | None = None,
+        release: str | None = None,
     ) -> dict:
         return self.request(
             "POST",
             "/normalize",
-            json=_clean({"text": text, "domain": domain, "dataset": dataset, "today": today}),
+            json=_clean(
+                {
+                    "text": text,
+                    "domain": domain,
+                    "dataset": dataset,
+                    "today": today,
+                    "release": release,
+                }
+            ),
         )
 
     def resolve(
-        self, phrases: list[str], *, domain: str | None = None, dataset: str | None = None
+        self,
+        phrases: list[str],
+        *,
+        domain: str | None = None,
+        dataset: str | None = None,
+        release: str | None = None,
     ) -> dict:
         return self.request(
             "POST",
             "/resolve",
-            json=_clean({"phrases": phrases, "domain": domain, "dataset": dataset}),
+            json=_clean(
+                {"phrases": phrases, "domain": domain, "dataset": dataset, "release": release}
+            ),
         )
 
-    def get_term(self, term_id: int) -> dict:
-        return self.request("GET", f"/terms/{term_id}/context")
+    def get_term(self, term_id: int, *, release: str | None = None) -> dict:
+        """讀取指定版本的術語、spec、已發布別名及物理綁定。"""
+        return self.request("GET", f"/terms/{term_id}/context", params=_clean({"release": release}))
+
+    def explain_metric(self, ref: int | str, *, release: str | None = None) -> dict:
+        """依 id 或 domain:code 展開指標，所有依賴沿用指定發布。"""
+        return self.request("GET", f"/metrics/{ref}/explain", params=_clean({"release": release}))
+
+    def get_entity_model(self, ref: int | str, *, release: str | None = None) -> dict:
+        """讀取已發布實體的主鍵、屬性、關係和相關指標。"""
+        return self.request(
+            "GET",
+            f"/entities/{ref}/model",
+            params=_clean({"release": release, "published_only": True}),
+        )
 
     def find_term(self, domain: str, code: str) -> dict | None:
         page = self.request("GET", "/terms", params={"domain": domain, "code": code})
         return page["items"][0] if page["items"] else None
 
-    def lookup_bindings(self, term_ids: list[int], dataset: str | None = None) -> list[dict]:
+    def lookup_bindings(
+        self, term_ids: list[int], dataset: str | None = None, *, release: str | None = None
+    ) -> list[dict]:
         return self.request(
-            "POST", "/bindings/lookup", json=_clean({"term_ids": term_ids, "dataset": dataset})
+            "POST",
+            "/bindings/lookup",
+            json=_clean({"term_ids": term_ids, "dataset": dataset, "release": release}),
         )
 
     # ---------- 低風險寫 ----------
@@ -228,13 +263,21 @@ class SemNexusClient:
 
     def import_bindings(self, manifest: dict | str, dry_run: bool = False) -> dict:
         """導入映射清單：dict（JSON）或 YAML 文本。出錯時拋 SemNexusError(422)。"""
+        return self._import("/bindings:import", manifest, dry_run)
+
+    def import_metamodel(self, manifest: dict | str, dry_run: bool = False) -> dict:
+        """匯入元模型草稿，試跑會校驗引用並回滾整批修改。"""
+        return self._import("/metamodel:import", manifest, dry_run)
+
+    def _import(self, path: str, manifest: dict | str, dry_run: bool) -> dict:
+        """依輸入型別選擇 JSON 或 YAML，兩種清單共用相同的傳輸格式。"""
         params = {"dry_run": dry_run}
         if isinstance(manifest, str):
             return self.request(
                 "POST",
-                "/bindings:import",
+                path,
                 params=params,
                 content=manifest.encode(),
                 headers={"Content-Type": "application/yaml"},
             )
-        return self.request("POST", "/bindings:import", params=params, json=manifest)
+        return self.request("POST", path, params=params, json=manifest)

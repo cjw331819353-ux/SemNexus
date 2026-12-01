@@ -13,10 +13,12 @@ import (
 
 // Filter 適用於所有召回通道。DatasetID 為零時跨數據集查詢。
 type Filter struct {
-	DomainIDs []int64
-	Subject   string
-	Types     []string
-	DatasetID int64
+	DomainIDs  []int64
+	Subject    string
+	Types      []string
+	DatasetID  int64
+	ReleaseID  int64
+	DatasetRef string // 發布快照中的完整數據集引用
 }
 
 // HasBindingSQL 判斷術語在指定數據集是否仍有有效綁定，同時排除已消失的字段和數據集。
@@ -31,19 +33,31 @@ const HasBindingSQL = `t.id IN (
 func predicates(f Filter) (string, pgx.NamedArgs) {
 	where := []string{"t.status='published'"}
 	args := pgx.NamedArgs{}
+	if f.ReleaseID != 0 {
+		where = append(where, "t.release_id=@release")
+		args["release"] = f.ReleaseID
+	}
 	if len(f.DomainIDs) > 0 {
 		where = append(where, "t.domain_id=ANY(@domains)")
 		args["domains"] = f.DomainIDs
 	}
 	if f.Subject != "" {
-		where = append(where, "(s.path=@subject OR starts_with(s.path,@subject || '.'))")
+		path := "s.path"
+		if f.ReleaseID != 0 {
+			path = "t.subject_path"
+		}
+		where = append(where, "("+path+"=@subject OR starts_with("+path+",@subject || '.'))")
 		args["subject"] = f.Subject
 	}
 	if len(f.Types) > 0 {
 		where = append(where, "t.term_type=ANY(@types)")
 		args["types"] = f.Types
 	}
-	if f.DatasetID != 0 {
+	if f.DatasetRef != "" {
+		where = append(where, `EXISTS (SELECT 1 FROM jsonb_array_elements((t.snapshot->'field_bindings') ||
+			(t.snapshot->'value_mappings')) b WHERE b->>'dataset_ref'=@datasetref)`)
+		args["datasetref"] = f.DatasetRef
+	} else if f.DatasetID != 0 {
 		where = append(where, HasBindingSQL)
 		args["dataset"] = f.DatasetID
 	}
@@ -93,8 +107,21 @@ func VectorText(values []float32, precision int) string {
 	return string(append(buf, ']'))
 }
 
-const indexedTerms = ` FROM search_doc sd JOIN term t ON t.id=sd.term_id
-	LEFT JOIN subject_area s ON s.id=t.subject_id `
+// termSource 和 indexedTerms 令每條召回通道、篩選與資格檢查都使用同一發布。
+func termSource(f Filter) string {
+	if f.ReleaseID != 0 {
+		return " FROM release_term t "
+	}
+	return " FROM term t LEFT JOIN subject_area s ON s.id=t.subject_id "
+}
+
+// indexedTerms 選取本次查詢的文件及其術語，版本文件由 IndexRelease 完整建立。
+func indexedTerms(f Filter) string {
+	if f.ReleaseID != 0 {
+		return " FROM release_search_doc sd JOIN release_term t ON t.release_id=sd.release_id AND t.id=sd.term_id "
+	}
+	return " FROM search_doc sd JOIN term t ON t.id=sd.term_id AND sd.status='published' LEFT JOIN subject_area s ON s.id=t.subject_id"
+}
 
 // docs 掃描檢索結果，維持 SQL 排序並在離開前關閉游標。
 func docs(ctx context.Context, tx pgx.Tx, query string, args pgx.NamedArgs) ([]Doc, error) {
@@ -113,8 +140,8 @@ func BM25(ctx context.Context, tx pgx.Tx, f Filter, tokens []string, k int) ([]D
 	}
 	where, args := predicates(f)
 	args["tsq"], args["k"] = tsq, k
-	return docs(ctx, tx, `SELECT t.id,sd.doc_kind,sd.content,ts_rank_cd(sd.tsv,qq)`+indexedTerms+
-		` CROSS JOIN to_tsquery('simple',@tsq) qq WHERE sd.status='published' AND sd.tsv @@ qq AND `+where+
+	return docs(ctx, tx, `SELECT t.id,sd.doc_kind,sd.content,ts_rank_cd(sd.tsv,qq)`+indexedTerms(f)+
+		` CROSS JOIN to_tsquery('simple',@tsq) qq WHERE sd.tsv @@ qq AND `+where+
 		` ORDER BY 4 DESC,sd.id LIMIT @k`, args)
 }
 
@@ -127,8 +154,8 @@ func Vector(ctx context.Context, tx pgx.Tx, f Filter, values []float32, k int, i
 	}
 	where, args := predicates(f)
 	args["v"], args["k"] = VectorText(values, 6), k
-	return docs(ctx, tx, `SELECT t.id,sd.doc_kind,sd.content,1-(sd.embedding <=> @v::vector)`+indexedTerms+
-		` WHERE sd.status='published' AND sd.embedding IS NOT NULL AND `+where+` ORDER BY sd.embedding <=> @v::vector LIMIT @k`, args)
+	return docs(ctx, tx, `SELECT t.id,sd.doc_kind,sd.content,1-(sd.embedding <=> @v::vector)`+indexedTerms(f)+
+		` WHERE sd.embedding IS NOT NULL AND `+where+` ORDER BY sd.embedding <=> @v::vector LIMIT @k`, args)
 }
 
 // Literal 用已發布的名稱、英文名及別名直接匹配，精確優先於子串。
@@ -139,14 +166,17 @@ func Literal(ctx context.Context, tx pgx.Tx, f Filter, q string, k int) ([]Doc, 
 	}
 	where, args := predicates(f)
 	args["q"], args["k"] = q, k
+	aliasSource := `SELECT 'alias',a.text,a.text_norm FROM alias_binding b JOIN alias a ON a.id=b.alias_id
+				WHERE b.term_id=t.id AND b.status='published'`
+	if f.ReleaseID != 0 {
+		aliasSource = `SELECT 'alias',a->>'text',lower(a->>'text') FROM jsonb_array_elements(t.snapshot->'aliases') a`
+	}
 	return docs(ctx, tx, `SELECT t.id,c.kind,c.surface,
 		CASE WHEN n.folded=@q OR c.norm=@q THEN 1.0::float8 ELSE 0.6 END AS score
-		FROM term t LEFT JOIN subject_area s ON s.id=t.subject_id
-		CROSS JOIN LATERAL (
+		`+termSource(f)+` CROSS JOIN LATERAL (
 			SELECT 'term_name' AS kind, t.name AS surface, lower(t.name) AS norm
 			UNION ALL SELECT 'term_name',t.name_en,lower(t.name_en) WHERE t.name_en IS NOT NULL
-			UNION ALL SELECT 'alias',a.text,a.text_norm FROM alias_binding b JOIN alias a ON a.id=b.alias_id
-				WHERE b.term_id=t.id AND b.status='published'
+			UNION ALL `+aliasSource+`
 		) c CROSS JOIN LATERAL (SELECT lower(normalize(c.surface,NFKC)) AS folded) n WHERE `+where+` AND c.norm<>'' AND
 		(strpos(n.folded,@q)>0 OR strpos(@q,n.folded)>0 OR strpos(c.norm,@q)>0 OR strpos(@q,c.norm)>0)
 		ORDER BY score DESC,t.id,c.kind,c.surface LIMIT @k`, args)
@@ -160,7 +190,7 @@ func Eligible(ctx context.Context, tx pgx.Tx, f Filter, ids []int64) (map[int64]
 	}
 	where, args := predicates(f)
 	args["ids"] = ids
-	rows, err := tx.Query(ctx, "SELECT t.id,t.domain_id FROM term t LEFT JOIN subject_area s ON s.id=t.subject_id WHERE t.id=ANY(@ids) AND "+where, args)
+	rows, err := tx.Query(ctx, "SELECT t.id,t.domain_id"+termSource(f)+" WHERE t.id=ANY(@ids) AND "+where, args)
 	if err != nil {
 		return nil, err
 	}

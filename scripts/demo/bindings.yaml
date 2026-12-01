@@ -66,3 +66,12 @@ bindings:
     field: body.filters.level
     operator: in
     values: [VIP3, VIP4]
+
+  # 元模型屬性的物理位置。指標從度量與規則逐層展開到這些綁定。
+  - {term: ecommerce/order.id, source: demo_dw, dataset: dw.dwd_order, field: order_id, role: key}
+  - {term: ecommerce/order.buyer_id, source: demo_dw, dataset: dw.dwd_order, field: buyer_id, role: key}
+  - {term: ecommerce/order.status, source: demo_dw, dataset: dw.dwd_order, field: order_status, role: dimension}
+  - {term: ecommerce/order.pay_amt, source: demo_dw, dataset: dw.dwd_order, field: pay_amt, role: metric}
+  - {term: ecommerce/order.pay_time, source: demo_dw, dataset: dw.dwd_order, field: pay_time, role: dimension}
+  - {term: ecommerce/buyer.id, source: demo_dw, dataset: dw.dim_customer, field: customer_id, role: key}
+  - {term: ecommerce/buyer.level, source: demo_dw, dataset: dw.dim_customer, field: customer_level, role: dimension}

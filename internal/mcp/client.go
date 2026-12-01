@@ -167,6 +167,7 @@ func (c *Client) ListDomains(ctx context.Context) (any, error) {
 
 // SearchParams 是 /search 的請求參數。
 type SearchParams struct {
+	Release   *string
 	Query     string
 	Domains   []string
 	Subject   *string
@@ -177,29 +178,50 @@ type SearchParams struct {
 
 // Search POST /search
 func (c *Client) Search(ctx context.Context, p SearchParams) (any, error) {
-	body := clean(map[string]any{"query": p.Query, "domains": p.Domains, "subject": p.Subject,
+	body := clean(map[string]any{"release": p.Release, "query": p.Query, "domains": p.Domains, "subject": p.Subject,
 		"term_types": p.TermTypes, "top_k": p.TopK, "include": p.Include, "rerank": false})
 	return c.do(ctx, http.MethodPost, "/search", nil, body)
 }
 
 // Normalize POST /normalize
-func (c *Client) Normalize(ctx context.Context, text string, domain, dataset *string) (any, error) {
-	return c.do(ctx, http.MethodPost, "/normalize", nil, clean(map[string]any{"text": text, "domain": domain, "dataset": dataset}))
+func (c *Client) Normalize(ctx context.Context, text string, domain, dataset, release *string) (any, error) {
+	return c.do(ctx, http.MethodPost, "/normalize", nil, clean(map[string]any{"text": text, "domain": domain, "dataset": dataset, "release": release}))
 }
 
 // Resolve POST /resolve
-func (c *Client) Resolve(ctx context.Context, phrases []string, domain, dataset *string) (any, error) {
-	return c.do(ctx, http.MethodPost, "/resolve", nil, clean(map[string]any{"phrases": phrases, "domain": domain, "dataset": dataset}))
+func (c *Client) Resolve(ctx context.Context, phrases []string, domain, dataset, release *string) (any, error) {
+	return c.do(ctx, http.MethodPost, "/resolve", nil, clean(map[string]any{"phrases": phrases, "domain": domain, "dataset": dataset, "release": release}))
 }
 
 // GetTerm GET /terms/{id}/context：術語、已發布別名與有效綁定。
-func (c *Client) GetTerm(ctx context.Context, id int64) (any, error) {
-	return c.do(ctx, http.MethodGet, "/terms/"+strconv.FormatInt(id, 10)+"/context", nil, nil)
+func (c *Client) GetTerm(ctx context.Context, id int64, release *string) (any, error) {
+	return c.do(ctx, http.MethodGet, "/terms/"+strconv.FormatInt(id, 10)+"/context", releaseQuery(release), nil)
 }
 
 // LookupBindings POST /bindings/lookup
-func (c *Client) LookupBindings(ctx context.Context, ids []int64, dataset *string) (any, error) {
-	return c.do(ctx, http.MethodPost, "/bindings/lookup", nil, clean(map[string]any{"term_ids": ids, "dataset": dataset}))
+func (c *Client) LookupBindings(ctx context.Context, ids []int64, dataset, release *string) (any, error) {
+	return c.do(ctx, http.MethodPost, "/bindings/lookup", nil, clean(map[string]any{"term_ids": ids, "dataset": dataset, "release": release}))
+}
+
+// releaseQuery 僅在呼叫方指定發布時加入歷史視圖參數。
+func releaseQuery(release *string) url.Values {
+	q := url.Values{}
+	if release != nil {
+		q.Set("release", *release)
+	}
+	return q
+}
+
+// ExplainMetric 取得指標的完整依賴口徑與物理綁定。
+func (c *Client) ExplainMetric(ctx context.Context, id int64, release *string) (any, error) {
+	return c.do(ctx, http.MethodGet, "/metrics/"+strconv.FormatInt(id, 10)+"/explain", releaseQuery(release), nil)
+}
+
+// EntityModel 取得已發布實體的屬性、關係、指標與規則。
+func (c *Client) EntityModel(ctx context.Context, id int64, release *string) (any, error) {
+	q := releaseQuery(release)
+	q.Set("published_only", "true")
+	return c.do(ctx, http.MethodGet, "/entities/"+strconv.FormatInt(id, 10)+"/model", q, nil)
 }
 
 // GetDataset GET /datasets/{ref}?include_missing=false：只返回當前仍存在的字段。

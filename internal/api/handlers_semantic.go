@@ -57,7 +57,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if b == nil {
 		return
 	}
-	in := app.SearchRequest{Query: deref(b.str("query", true, false, 1, 512)), TopK: 5,
+	in := app.SearchRequest{Release: readRelease(b, r), Query: deref(b.str("query", true, false, 1, 512)), TopK: 5,
 		Domains: b.strings("domains", true, nil), Subject: b.str("subject", false, true, 0, 0),
 		TermTypes: b.strings("term_types", true, domain.TermTypes), Dataset: b.str("dataset", false, true, 0, 0), Include: []string{"bindings"}}
 	if v := b.integer("top_k", false, false); v != nil {
@@ -89,7 +89,7 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request) {
 	if b == nil {
 		return
 	}
-	in := app.ResolveRequest{Phrases: b.strings("phrases", false, nil), Domain: b.str("domain", false, true, 0, 0), Dataset: b.str("dataset", false, true, 0, 0)}
+	in := app.ResolveRequest{Release: readRelease(b, r), Phrases: b.strings("phrases", false, nil), Domain: b.str("domain", false, true, 0, 0), Dataset: b.str("dataset", false, true, 0, 0)}
 	if len(in.Phrases) < 1 || len(in.Phrases) > 50 {
 		b.fail("phrases", "必須提供 1 到 50 個短語")
 	}
@@ -107,7 +107,7 @@ func (s *Server) normalize(w http.ResponseWriter, r *http.Request) {
 	if b == nil {
 		return
 	}
-	in := app.NormalizeRequest{Text: deref(b.str("text", true, false, 1, 2000)), Domain: b.str("domain", false, true, 0, 0), Dataset: b.str("dataset", false, true, 0, 0), Today: b.str("today", false, true, 0, 0)}
+	in := app.NormalizeRequest{Release: readRelease(b, r), Text: deref(b.str("text", true, false, 1, 2000)), Domain: b.str("domain", false, true, 0, 0), Dataset: b.str("dataset", false, true, 0, 0), Today: b.str("today", false, true, 0, 0)}
 	if in.Today != nil {
 		if _, err := time.Parse(time.DateOnly, *in.Today); err != nil {
 			b.fail("today", "必須是有效的 ISO 日期")
@@ -138,4 +138,17 @@ func (s *Server) reindex(w http.ResponseWriter, r *http.Request) {
 		processed, err = worker.Drain(r.Context())
 	}
 	respond(w, r, http.StatusOK, map[string]any{"enqueued": n, "processed": processed}, err)
+}
+
+// readRelease 接受 POST 的 JSON 字段與查詢參數，拒絕衝突的引用以免讀錯發布。
+func readRelease(b *body, r *http.Request) string {
+	ref := b.str("release", false, true, 1, 129)
+	q := r.URL.Query().Get("release")
+	if ref != nil {
+		if q != "" && q != *ref {
+			b.fail("release", "與查詢參數不一致")
+		}
+		return *ref
+	}
+	return q
 }

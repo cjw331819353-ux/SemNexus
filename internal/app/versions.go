@@ -323,7 +323,7 @@ func (s *Service) snapshot(ctx context.Context, tx pgx.Tx, id int64) (map[string
 		"relations": relations}, nil
 }
 
-// recordVersion 為術語的當前版本寫快照（同版本已有快照時覆蓋）。
+// recordVersion 為當前版本寫一次快照，並行補記不覆蓋已被發布引用的歷史。
 func (s *Service) recordVersion(ctx context.Context, tx pgx.Tx, id int64, note *string, actor string) error {
 	snap, err := s.snapshot(ctx, tx, id)
 	if err != nil {
@@ -331,8 +331,7 @@ func (s *Service) recordVersion(ctx context.Context, tx pgx.Tx, id int64, note *
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO term_version (term_id, version, snapshot, change_note, approved_by)
 		SELECT id, version, $2, $3, $4 FROM term WHERE id = $1
-		ON CONFLICT (term_id, version) DO UPDATE SET snapshot = EXCLUDED.snapshot, change_note = EXCLUDED.change_note,
-			approved_by = EXCLUDED.approved_by, approved_at = now()`, id, snap, note, actor)
+		ON CONFLICT (term_id, version) DO NOTHING`, id, snap, note, actor)
 	return err
 }
 
@@ -341,7 +340,7 @@ func (s *Service) ensureVersion(ctx context.Context, tx pgx.Tx, id int64, actor 
 	var version int
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT t.version, EXISTS (SELECT 1 FROM term_version v WHERE v.term_id = t.id AND v.version = t.version)
-		FROM term t WHERE t.id = $1`, id).Scan(&version, &exists); err != nil {
+		FROM term t WHERE t.id = $1 FOR SHARE OF t`, id).Scan(&version, &exists); err != nil {
 		return 0, err
 	}
 	if !exists {

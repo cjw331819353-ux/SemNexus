@@ -53,6 +53,14 @@ func (s *server) defaultDomain(domain *string) *string {
 	return nil
 }
 
+// queryDomain 以顯式域為優先。已指定發布時使用其依賴閉包，未固定發布才套用部署的預設域。
+func (s *server) queryDomain(domain, release *string) *string {
+	if release != nil && *release != "" && (domain == nil || *domain == "") {
+		return nil
+	}
+	return s.defaultDomain(domain)
+}
+
 // ---------------- 輸入 schema ----------------
 
 // prop 構造帶描述的屬性 schema；typ 可為 "string"、"integer"、"boolean"、"array"。
@@ -106,7 +114,8 @@ func object(props map[string]*jsonschema.Schema, required ...string) *jsonschema
 }
 
 const (
-	domainDesc  = "業務域 code（如 ecommerce），取自 list_domains；為空時用服務端默認域"
+	releaseDesc = "語義模型發布引用（如 ecommerce@demo-v1），省略時查目前版本"
+	domainDesc  = "業務域 code（如 ecommerce），取自 list_domains。指定發布時可進一步限域，否則省略時用服務端默認域"
 	datasetDesc = "數據集 schema.table（如 dw.dws_trade_d）；只返回該表上的綁定"
 )
 
@@ -127,6 +136,7 @@ type guideIn struct {
 }
 
 type normalizeIn struct {
+	Release *string `json:"release"`
 	Text    string  `json:"text"`
 	Domain  *string `json:"domain"`
 	Dataset *string `json:"dataset"`
@@ -134,6 +144,7 @@ type normalizeIn struct {
 }
 
 type searchIn struct {
+	Release  *string `json:"release"`
 	Query    string  `json:"query"`
 	Domain   *string `json:"domain"`
 	Subject  *string `json:"subject"`
@@ -142,16 +153,19 @@ type searchIn struct {
 }
 
 type resolveIn struct {
+	Release *string  `json:"release"`
 	Phrases []string `json:"phrases"`
 	Domain  *string  `json:"domain"`
 	Dataset *string  `json:"dataset"`
 }
 
 type termIn struct {
-	TermID int64 `json:"term_id"`
+	Release *string `json:"release"`
+	TermID  int64   `json:"term_id"`
 }
 
 type mappingIn struct {
+	Release *string `json:"release"`
 	TermIDs []int64 `json:"term_ids"`
 	Dataset *string `json:"dataset"`
 }
@@ -176,6 +190,7 @@ type aliasIn struct {
 }
 
 type extractIn struct {
+	Release     *string `json:"release"`
 	Text        string  `json:"text"`
 	Domain      *string `json:"domain"`
 	MinCount    int     `json:"min_count"`
@@ -198,7 +213,7 @@ func addTool[In any](srv *sdk.Server, t *sdk.Tool, fn func(context.Context, In) 
 	})
 }
 
-// registerTools 註冊全部 11 個工具。
+// registerTools 註冊查詢、治理和用法指南工具。
 func (s *server) registerTools(srv *sdk.Server) {
 	addTool(srv, &sdk.Tool{
 		Name: "get_usage_guide", Annotations: readOnly,
@@ -206,7 +221,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"先調用本工具。默認返回總覽（必須遵守的規則 + 工具地圖），再按任務讀取對應主題。",
 		InputSchema: object(map[string]*jsonschema.Schema{
 			"topic": withDefault(enumOf(prop("string", "overview=總覽與工具地圖；normalize=業務問題歸一化；sql=查數寫 SQL；"+
-				"api=通過 API 查數；lookup=解釋術語；curation=詞庫整理；parameters=參數約定與錯誤處理"), Topics...), "overview"),
+				"api=通過 API 查數；lookup=解釋術語；metamodel=指標與實體模型；curation=詞庫整理；parameters=參數約定與錯誤處理"), Topics...), "overview"),
 		}),
 	}, func(_ context.Context, in guideIn) (any, error) {
 		g := Guides[in.Topic]
@@ -242,13 +257,14 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"下一步：status=needs_confirmation 必須先問用戶，確認後 submit_feedback；unmatched 不要臆測，請用戶解釋。\n" +
 			"完整流程見 get_usage_guide('normalize')。",
 		InputSchema: object(map[string]*jsonschema.Schema{
+			"release": optional("string", releaseDesc),
 			"text":    strLen(prop("string", "用戶原話，原樣傳入，不要改寫 / 翻譯 / 拆句"), 1, 2000),
 			"domain":  optional("string", domainDesc),
 			"dataset": optional("string", datasetDesc),
 			"verbose": withDefault(prop("boolean", "true 返回未裁剪的完整結構，一般不需要"), false),
 		}, "text"),
 	}, func(ctx context.Context, in normalizeIn) (any, error) {
-		r, err := s.client.Normalize(ctx, in.Text, s.defaultDomain(in.Domain), in.Dataset)
+		r, err := s.client.Normalize(ctx, in.Text, s.queryDomain(in.Domain, in.Release), in.Dataset, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
 		}
@@ -267,6 +283,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"degraded=true 表示引擎暫時無法使用，請依 hint 用已知名稱或別名搜尋。\n" +
 			"下一步：需要完整信息時 get_term。回答格式見 get_usage_guide('lookup')。",
 		InputSchema: object(map[string]*jsonschema.Schema{
+			"release":   optional("string", releaseDesc),
 			"query":     strLen(prop("string", "要查的詞或一段描述，如「GMV」「退貨後還算不算業績」"), 1, 512),
 			"domain":    optional("string", domainDesc),
 			"subject":   optional("string", "主題域 path（如 ecommerce.trade），匹配整棵子樹"),
@@ -274,8 +291,8 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"top_k":     withDefault(intRange(prop("integer", "返回條數"), 1, 20), 5),
 		}, "query"),
 	}, func(ctx context.Context, in searchIn) (any, error) {
-		p := SearchParams{Query: in.Query, Subject: in.Subject, TopK: in.TopK, Include: []string{"bindings", "aliases"}}
-		if d := s.defaultDomain(in.Domain); d != nil {
+		p := SearchParams{Release: in.Release, Query: in.Query, Subject: in.Subject, TopK: in.TopK, Include: []string{"bindings", "aliases"}}
+		if d := s.queryDomain(in.Domain, in.Release); d != nil {
 			p.Domains = []string{*d}
 		}
 		if in.TermType != nil {
@@ -295,12 +312,13 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"整句話請用 normalize_text，它能處理歧義和時間。\n" +
 			"返回：query_id、results[]（phrase、hit 或 null）。",
 		InputSchema: object(map[string]*jsonschema.Schema{
+			"release": optional("string", releaseDesc),
 			"phrases": arrayOf("string", `已切分好的詞語列表，如 ["GMV", "大客"]`, 1, 50),
 			"domain":  optional("string", domainDesc),
 			"dataset": optional("string", datasetDesc),
 		}, "phrases"),
 	}, func(ctx context.Context, in resolveIn) (any, error) {
-		r, err := s.client.Resolve(ctx, in.Phrases, s.defaultDomain(in.Domain), in.Dataset)
+		r, err := s.client.Resolve(ctx, in.Phrases, s.queryDomain(in.Domain, in.Release), in.Dataset, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
 		}
@@ -314,7 +332,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			}
 			results = append(results, map[string]any{"phrase": xm["phrase"], "hit": hit})
 		}
-		return map[string]any{"query_id": rm["query_id"], "results": results}, nil
+		return clean(map[string]any{"query_id": rm["query_id"], "release": rm["release"], "results": results}), nil
 	})
 
 	addTool(srv, &sdk.Tool{
@@ -322,15 +340,34 @@ func (s *server) registerTools(srv *sdk.Server) {
 		Description: "獲取術語完整信息：定義、口徑、全部已發布別名、字段綁定和值映射。\n\n" +
 			"何時調用：search_terms / normalize_text 返回的摘要不夠回答用戶問題時。",
 		InputSchema: object(map[string]*jsonschema.Schema{
+			"release": optional("string", releaseDesc),
 			"term_id": prop("integer", "術語 id，取自其他工具返回的 term.id"),
 		}, "term_id"),
 	}, func(ctx context.Context, in termIn) (any, error) {
-		r, err := s.client.GetTerm(ctx, in.TermID)
+		r, err := s.client.GetTerm(ctx, in.TermID, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
 		}
 		return r, nil
 	})
+
+	for _, tool := range []struct {
+		name, description string
+		read              func(context.Context, int64, *string) (any, error)
+	}{
+		{"explain_metric", "展開指標的計算口徑。節點包含原子度量、聚合、派生規則、時間週期、複合公式與已登記綁定。", s.client.ExplainMetric},
+		{"get_entity_model", "讀取已發布實體的粒度、屬性、主鍵、實體關係、指標與規則。", s.client.EntityModel},
+	} {
+		addTool(srv, &sdk.Tool{Name: tool.name, Description: tool.description, Annotations: readOnly,
+			InputSchema: object(map[string]*jsonschema.Schema{"term_id": intRange(prop("integer", "術語 id，來自搜尋或歸一化"), 1, -1),
+				"release": optional("string", releaseDesc)}, "term_id")}, func(ctx context.Context, in termIn) (any, error) {
+			out, err := tool.read(ctx, in.TermID, in.Release)
+			if err != nil {
+				return nil, s.toolError(err)
+			}
+			return out, nil
+		})
+	}
 
 	addTool(srv, &sdk.Tool{
 		Name: "get_field_mapping", Annotations: readOnly,
@@ -341,22 +378,23 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"kind=table/view 按 get_usage_guide('sql') 寫 SQL；kind=api 按 get_usage_guide('api') 組裝接口調用。\n" +
 			"只能使用這裡返回的表 / 接口、字段、表達式和過濾條件。",
 		InputSchema: object(map[string]*jsonschema.Schema{
+			"release":  optional("string", releaseDesc),
 			"term_ids": arrayOf("integer", "術語 id 列表", 1, 100),
 			"dataset":  optional("string", datasetDesc),
 		}, "term_ids"),
 	}, func(ctx context.Context, in mappingIn) (any, error) {
-		r, err := s.client.LookupBindings(ctx, in.TermIDs, in.Dataset)
+		r, err := s.client.LookupBindings(ctx, in.TermIDs, in.Dataset, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
 		}
 		rows := []any{}
 		for _, x := range arr(r) {
 			xm := obj(x)
-			rows = append(rows, map[string]any{
-				"term_id":        xm["term_id"],
+			rows = append(rows, clean(map[string]any{
+				"release": xm["release"], "spec": xm["spec"], "term_id": xm["term_id"],
 				"field_bindings": shapeList(xm["field_bindings"], shapeFieldBinding),
 				"value_mappings": shapeList(xm["value_mappings"], shapeValueMapping),
-			})
+			}))
 		}
 		return rows, nil
 	})
@@ -428,13 +466,14 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"返回：candidates[]（text、count、example、nearest 最相近的已有術語及得分）、segments_analyzed、truncated。\n" +
 			"下一步：按 get_usage_guide('curation') 逐條與用戶確認，不要直接批量提交。",
 		InputSchema: object(map[string]*jsonschema.Schema{
+			"release":      optional("string", releaseDesc),
 			"text":         strLen(prop("string", "文檔 / 會議紀要 / 聊天記錄全文"), 2, 200_000),
 			"domain":       optional("string", domainDesc),
 			"min_count":    withDefault(intRange(prop("integer", "至少出現幾次才作為候選"), 1, -1), 1),
 			"max_segments": withDefault(intRange(prop("integer", "最多分析的句子數"), 1, 500), 200),
 		}, "text"),
 	}, func(ctx context.Context, in extractIn) (any, error) {
-		r, err := s.extractCandidates(ctx, in.Text, s.defaultDomain(in.Domain), in.MinCount, in.MaxSegments)
+		r, err := s.extractCandidates(ctx, in.Text, s.queryDomain(in.Domain, in.Release), in.MinCount, in.MaxSegments, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
 		}
@@ -467,7 +506,7 @@ func truncateRunes(s string, n int) string {
 
 // extractCandidates 逐句歸一化統計未識別片段，為出現次數足夠的片段查找最相近的已有術語，
 // 並保留每筆搜尋的降級狀態。排序與 Python Counter.most_common 一致：次數降序、同次數按首次出現。
-func (s *server) extractCandidates(ctx context.Context, text string, domain *string, minCount, maxSegments int) (map[string]any, error) {
+func (s *server) extractCandidates(ctx context.Context, text string, domain *string, minCount, maxSegments int, release *string) (map[string]any, error) {
 	var segments []string
 	for _, seg := range sentenceSplit.Split(text, -1) {
 		if seg = strings.TrimSpace(seg); utf8.RuneCountInString(seg) >= 2 {
@@ -482,7 +521,7 @@ func (s *server) extractCandidates(ctx context.Context, text string, domain *str
 	examples := map[string]string{}
 	var order []string
 	for _, seg := range analyzed {
-		r, err := s.client.Normalize(ctx, truncateRunes(seg, 2000), domain, nil)
+		r, err := s.client.Normalize(ctx, truncateRunes(seg, 2000), domain, nil, release)
 		if err != nil {
 			return nil, err
 		}
@@ -505,7 +544,7 @@ func (s *server) extractCandidates(ctx context.Context, text string, domain *str
 		if n < minCount {
 			continue
 		}
-		p := SearchParams{Query: w, TopK: 1}
+		p := SearchParams{Release: release, Query: w, TopK: 1}
 		if domain != nil {
 			p.Domains = []string{*domain}
 		}

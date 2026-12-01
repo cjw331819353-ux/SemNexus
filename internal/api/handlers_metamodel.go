@@ -202,7 +202,17 @@ func (s *Server) deleteEntityRelation(w http.ResponseWriter, r *http.Request) {
 // entityModel GET /entities/{ref}/model（ref 為術語 id 或 domain:code）
 func (s *Server) entityModel(w http.ResponseWriter, r *http.Request) {
 	ref := chi.URLParam(r, "ref")
-	out, err := tx(s, r, func(t pgx.Tx) (*app.EntityModelOut, error) { return s.svc.EntityModel(r.Context(), t, ref) })
+	published, err := queryBool(r, "published_only")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out, err := tx(s, r, func(t pgx.Tx) (*app.EntityModelOut, error) {
+		if release := r.URL.Query().Get("release"); release != "" {
+			return s.svc.EntityModelAtRelease(r.Context(), t, ref, release)
+		}
+		return s.svc.EntityModel(r.Context(), t, ref, published)
+	})
 	respond(w, r, http.StatusOK, out, err)
 }
 
@@ -402,4 +412,12 @@ func (s *Server) releaseManifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+code+"@"+tag+`.yaml"`)
 	_, _ = w.Write(body)
+}
+
+// explainMetric 展開一個指標及其度量、規則、時間與公式依賴。
+func (s *Server) explainMetric(w http.ResponseWriter, r *http.Request) {
+	out, err := tx(s, r, func(t pgx.Tx) (map[string]any, error) {
+		return s.svc.ExplainMetric(r.Context(), t, chi.URLParam(r, "ref"), r.URL.Query().Get("release"))
+	})
+	respond(w, r, http.StatusOK, out, err)
 }

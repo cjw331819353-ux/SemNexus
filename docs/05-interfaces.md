@@ -35,7 +35,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | | PATCH/DELETE | `/entity-relations/{id}` | 兩端實體不可改 |
 | 實體模型 | GET | `/entities/{ref}/model` | 實體 + 屬性 + 關係 + 以它為主體的指標與規則 |
 | 待審修訂 | GET/DELETE | `/terms/{id}/revision` | 已發布術語的修改先存為修訂：差異、預覽、丟棄 |
-| 版本 | GET | `/terms/{id}/versions`、`/versions/{v}`、`/versions/{v}/diff?to=` | 每次審批的快照與差異 |
+| 版本 | GET | `/terms/{id}/versions`、`/versions/{v}`、`/versions/{v}/diff?to=` | 每次審批的快照與逐欄差異，可在管理端的「版本」頁簽查看 |
 | 依賴追溯 | GET | `/terms/{id}/lineage?direction=&depth=` | 上游 / 下游依賴圖 |
 | 語義模型發布 | GET/POST | `/domains/{code}/releases` | 凍結業務域全部已發布術語（reviewer） |
 | | GET | `/domains/{code}/releases/{tag}`、`/diff?from=`、`/manifest?format=` | 詳情、發布差異、清單導出 |
@@ -47,10 +47,15 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | 數據源 | GET/POST/PATCH/DELETE | `/datasources`、`/datasources/{code}` | SQL / OpenAPI，憑據只存引用 |
 | | POST | `/datasources/{code}:test`、`:sync?dry_run=` | 連通性測試、元數據同步 |
 | | GET | `/datasources/{code}/sync-runs`、`/health` | 同步記錄、失效綁定 |
+| 元模型清單 | POST | `/metamodel:import?dry_run=` | 批量建立或修訂術語及實體關係，支援 YAML 和 JSON |
 | 映射清單 | POST | `/bindings:import?dry_run=` | YAML / JSON 批量導入術語 → 字段映射，詳見 [08](08-data-binding.md) |
 | 導入導出 | POST | `/import`（Excel/CSV）、GET `/export` | |
 | 建議審核 | GET | `/suggestions?status=pending` | |
 | | POST | `/suggestions/{id}:accept` / `:reject` | |
+
+指標的 `spec.additivity_inferred=true` 表示可加性由口徑推導。整份回寫會保留推導行為，要明確指定可加性可以省略此旗標並送出 `additivity`。
+
+發布差異的 `added`、`removed`、`changed` 列出術語版本變更。`relation_changes` 比較凍結的實體關係與關聯鍵，各項包含 `path`、`from`、`to`。當任一側的歷史發布缺少關係快照時，響應會省略此欄位。
 
 ### 1.2 服務類（對外核心）
 
@@ -59,9 +64,13 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | POST | `/search` | 混合檢索術語。引擎離線時返回 200 與 `degraded: true`，字面及全文匹配沿用原有過濾和響應結構。 |
 | POST | `/normalize` | 文本語義歸一化（見 03） |
 | POST | `/resolve` | 批量：給定詞列表，逐個返回最佳術語 + 綁定（適合 NL2SQL 已分好詞的場景） |
-| GET | `/terms/{id}/context` | 術語完整上下文：定義、別名、綁定、上下位、示例 |
+| GET | `/terms/{id}/context` | 術語定義、完整 spec、已發布別名與綁定 |
+| POST | `/bindings/lookup` | 批量讀取字段綁定、值映射和 spec 摘要 |
+| GET | `/metrics/{ref}/explain` | 展開指標到度量、規則、時間週期與公式運算元 |
 | POST | `/feedback` | 確認 / 糾正某次結果（帶 `query_id`） |
 | POST | `/suggestions` | 提交新別名建議（進入待審） |
+
+查詢、歸一化、綁定、術語上下文、指標解釋及實體模型均支援選填的 `release=domain@tag`。POST 接受 JSON 字段，GET 使用查詢參數。[消費接口與匯入格式](11-semantic-metamodel.md#13-m53-消費側)
 
 ### 1.3 橫切
 
@@ -88,6 +97,7 @@ Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個�
 | `normalize` | 業務問題歸一化流程、按 status 處理結果、返回結構、示例 |
 | `sql` | 寫 SQL 的口徑約束、值映射 → WHERE 的轉換表、環比同比、SQL 約定 |
 | `api` | 用 API 綁定組裝接口調用：參數填充、時間參數、按 json_path 讀取響應 |
+| `metamodel` | 指標計算依賴、實體模型、有效維度與指定發布 |
 | `lookup` | 解釋術語的檢索方法與回答格式 |
 | `curation` | 詞庫整理流程、導入 CSV 模板 |
 | `parameters` | 所有參數的取值與來源、置信度 / 得分含義、錯誤碼處理 |
@@ -112,7 +122,9 @@ Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個�
 | `normalize_text` | 讀 | 黑話 → 標準術語 + 字段 / 值映射 + 時間範圍 + 待確認項 |
 | `search_terms` | 讀 | 混合檢索 |
 | `resolve_terms` | 讀 | 批量詞語解析 |
-| `get_term` | 讀 | 術語完整上下文 |
+| `get_term` | 讀 | 術語、spec、別名與綁定 |
+| `explain_metric` | 讀 | 根指標與逐層展開的依賴節點 |
+| `get_entity_model` | 讀 | 已發布實體的主鍵、屬性、關係與相關指標、規則 |
 | `get_field_mapping` | 讀 | 寫 SQL / 調 API 用的綁定（帶 `kind`，API 另帶 location / json_path / method / path） |
 | `get_dataset` | 讀 | 表結構或 API 的方法、路徑、參數與響應字段 |
 | `extract_glossary_candidates` | 讀 | 長文本挖掘未登記黑話，並給出最相近的已有術語（編排多次 normalize + search） |
@@ -177,7 +189,7 @@ Skill **不包含**：工具參數、工作流步驟、SQL 約定、腳本、參
 - SKILL.md 不超過 30 行；
 - 指南中出現的每個 `tool(...)` 都必須是真實註冊的工具，所有工具都必須出現在總覽工具地圖中。
 
-**改用法 = 改 `guides.py` 或工具描述，發布新版 MCP 即可，Skill 不需要跟著改。**
+使用指南存放在 `internal/mcp/guides/`，註冊的工具定義在 `internal/mcp/tools.go`。兩者隨 MCP 一起發布。
 
 ### 3.1 分發
 

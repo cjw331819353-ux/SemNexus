@@ -17,6 +17,7 @@ import (
 
 // SearchRequest 使用公開 API 的字段名，預設值由 HTTP 層填入。
 type SearchRequest struct {
+	Release   string   `json:"release,omitempty"`
 	Query     string   `json:"query"`
 	Domains   []string `json:"domains"`
 	Subject   *string  `json:"subject"`
@@ -29,6 +30,7 @@ type SearchRequest struct {
 
 // ResolveRequest 在同一範圍批量解析短語，各短語各取一筆。
 type ResolveRequest struct {
+	Release string   `json:"release,omitempty"`
 	Phrases []string `json:"phrases"`
 	Domain  *string  `json:"domain"`
 	Dataset *string  `json:"dataset"`
@@ -95,6 +97,11 @@ const (
 // recall 執行全文、向量以及可選詞典通道。離線查詢使用即時術語字面匹配及本地全文詞元。
 func (s *Service) recall(ctx context.Context, tx pgx.Tx, f searchScope, q prepared, mode recallMode) ([]retrieval.Hit, error) {
 	cfg := s.Config.Search
+	if f.ReleaseID != 0 && mode != offlineSearch {
+		if err := retrieval.IndexRelease(ctx, tx, s.Engine, f.ReleaseID); err != nil {
+			return nil, err
+		}
+	}
 	var channels []retrieval.Channel
 	if mode == offlineSearch {
 		literal, tokens := retrieval.LocalQuery(q.raw)
@@ -190,26 +197,34 @@ type searchHit struct {
 }
 
 // searchHits 只展開 include 指定的欄位，空集合回傳 [] 方便客戶端分辨是否有請求該欄位。
-func searchHits(ctx context.Context, tx pgx.Tx, hits []retrieval.Hit, include []string, dataset int64) ([]searchHit, error) {
+func (m *modelReader) searchHits(f searchScope, hits []retrieval.Hit, include []string) ([]searchHit, error) {
+	ctx, tx := m.ctx, m.tx
 	ids := make([]int64, len(hits))
 	for i, h := range hits {
 		ids[i] = h.TermID
 	}
-	meta, err := briefs(ctx, tx, ids)
+	meta, err := m.briefs(ids)
 	if err != nil {
 		return nil, err
 	}
 	var bound map[int64]bindingSet
 	if slices.Contains(include, "bindings") {
-		bound, err = bindings(ctx, tx, ids, dataset, false)
+		bound, err = f.queryBindings(ctx, tx, ids, false)
 		if err != nil {
 			return nil, err
 		}
 	}
 	aliases := map[int64][]string{}
 	if slices.Contains(include, "aliases") && len(ids) > 0 {
-		rows, err := tx.Query(ctx, `SELECT b.term_id,a.text FROM alias_binding b JOIN alias a ON a.id=b.alias_id
-			WHERE b.term_id=ANY($1) AND b.status='published' ORDER BY b.id`, ids)
+		query := `SELECT b.term_id,a.text FROM alias_binding b JOIN alias a ON a.id=b.alias_id
+			WHERE b.term_id=ANY($1) AND b.status='published' ORDER BY b.id`
+		args := []any{ids}
+		if f.ReleaseID != 0 {
+			query = `SELECT id,a->>'text' FROM release_term t CROSS JOIN LATERAL jsonb_array_elements(snapshot->'aliases') WITH ORDINALITY l(a,n)
+				WHERE id=ANY($1) AND release_id=$2 ORDER BY id,n`
+			args = append(args, f.ReleaseID)
+		}
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -251,10 +266,11 @@ func searchHits(ctx context.Context, tx pgx.Tx, hits []retrieval.Hit, include []
 // Search 在引擎回報 503 時改用資料庫的字面匹配與全文索引；校驗、取消及資料庫錯誤原樣返回。
 func (s *Service) Search(ctx context.Context, tx pgx.Tx, actor domain.Principal, req SearchRequest) (map[string]any, error) {
 	start := time.Now()
-	f, err := s.scope(ctx, tx, req.Domains, optional(req.Dataset))
+	f, err := s.scope(ctx, tx, req.Domains, optional(req.Dataset), req.Release)
 	if err != nil {
 		return nil, err
 	}
+	ctx = f.engineContext(ctx)
 	f.Subject, f.Types = optional(req.Subject), req.TermTypes
 	queries, err := s.prepare(ctx, []string{req.Query}, f.Version)
 	var hits []retrieval.Hit
@@ -272,7 +288,7 @@ func (s *Service) Search(ctx context.Context, tx pgx.Tx, actor domain.Principal,
 	if err != nil {
 		return nil, err
 	}
-	out, err := searchHits(ctx, tx, hits[:min(len(hits), req.TopK)], req.Include, f.DatasetID)
+	out, err := s.newModelReader(ctx, tx, f.ReleaseID).searchHits(f, hits[:min(len(hits), req.TopK)], req.Include)
 	if err != nil {
 		return nil, err
 	}
@@ -285,6 +301,9 @@ func (s *Service) Search(ctx context.Context, tx pgx.Tx, actor domain.Principal,
 		logData["degraded"] = true
 	}
 	resp, err := logQuery(ctx, tx, actor, "search", req.Query, req, logData, start)
+	if req.Release != "" {
+		resp["release"] = req.Release
+	}
 	resp["hits"] = out
 	if degraded {
 		resp["degraded"] = true
@@ -295,10 +314,12 @@ func (s *Service) Search(ctx context.Context, tx pgx.Tx, actor domain.Principal,
 // Resolve 批量準備文本後逐個檢索並展開首選綁定，結果順序與輸入短語一致。
 func (s *Service) Resolve(ctx context.Context, tx pgx.Tx, actor domain.Principal, req ResolveRequest) (map[string]any, error) {
 	start := time.Now()
-	f, err := s.scope(ctx, tx, oneDomain(req.Domain), optional(req.Dataset))
+	f, err := s.scope(ctx, tx, oneDomain(req.Domain), optional(req.Dataset), req.Release)
 	if err != nil {
 		return nil, err
 	}
+	ctx = f.engineContext(ctx)
+	m := s.newModelReader(ctx, tx, f.ReleaseID)
 	queries, err := s.prepare(ctx, req.Phrases, f.Version)
 	if err != nil {
 		return nil, err
@@ -310,7 +331,7 @@ func (s *Service) Resolve(ctx context.Context, tx pgx.Tx, actor domain.Principal
 		if err != nil {
 			return nil, err
 		}
-		out, err := searchHits(ctx, tx, hits[:min(len(hits), 1)], []string{"bindings"}, f.DatasetID)
+		out, err := m.searchHits(f, hits[:min(len(hits), 1)], []string{"bindings"})
 		if err != nil {
 			return nil, err
 		}
@@ -324,6 +345,9 @@ func (s *Service) Resolve(ctx context.Context, tx pgx.Tx, actor domain.Principal
 		logged = append(logged, log)
 	}
 	resp, err := logQuery(ctx, tx, actor, "resolve", strings.Join(req.Phrases, " | "), req, map[string]any{"results": logged}, start)
+	if req.Release != "" {
+		resp["release"] = req.Release
+	}
 	resp["results"] = results
 	return resp, err
 }

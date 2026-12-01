@@ -743,7 +743,9 @@
           "dim_value",
           "entity",
           "time_expr",
-          "concept"
+          "concept",
+          "attribute",
+          "rule"
          ],
          "type": "string"
         },
@@ -981,6 +983,15 @@
       }
      },
      {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "authorization",
       "in": "header",
       "required": false,
@@ -1138,6 +1149,15 @@
       }
      },
      {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "authorization",
       "in": "header",
       "required": false,
@@ -1172,13 +1192,11 @@
     ],
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "術語上下文",
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "additionalProperties": true,
-         "title": "Response Term Context Api V1 Terms  Term Id  Context Get"
+         "$ref": "#/components/schemas/TermContext"
         }
        }
       }
@@ -2619,6 +2637,15 @@
     "operationId": "lookup_api_v1_bindings_lookup_post",
     "parameters": [
      {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "authorization",
       "in": "header",
       "required": false,
@@ -3623,6 +3650,15 @@
     "operationId": "search_api_v1_search_post",
     "parameters": [
      {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "authorization",
       "in": "header",
       "required": false,
@@ -3698,6 +3734,15 @@
     "operationId": "normalize_api_v1_normalize_post",
     "parameters": [
      {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "authorization",
       "in": "header",
       "required": false,
@@ -3772,6 +3817,15 @@
     "summary": "Resolve",
     "operationId": "resolve_api_v1_resolve_post",
     "parameters": [
+     {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
      {
       "name": "authorization",
       "in": "header",
@@ -4336,6 +4390,1891 @@
      }
     }
    }
+  },
+  "/api/v1/metrics/{ref}/explain": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "展開指標口徑與物理綁定",
+    "operationId": "explain_metric",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "術語 id 或 domain:code"
+     },
+     {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "展開指標口徑與物理綁定",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MetricExplanation"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "術語或發布不存在"
+     },
+     "422": {
+      "description": "發布引用格式無效"
+     }
+    }
+   }
+  },
+  "/api/v1/entities/{ref}/model": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "讀取實體模型",
+    "operationId": "get_entity_model",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "術語 id 或 domain:code"
+     },
+     {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "published_only",
+      "in": "query",
+      "required": false,
+      "description": "只顯示已發布對象",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "讀取實體模型",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntityModel"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "術語或發布不存在"
+     },
+     "422": {
+      "description": "發布引用格式無效"
+     }
+    }
+   }
+  },
+  "/api/v1/metamodel:import": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "匯入元模型草稿及實體關係",
+    "operationId": "import_metamodel",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "description": "執行完整校驗並回滾",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ModelImport"
+       }
+      },
+      "application/yaml": {
+       "schema": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "匯入或試跑結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelImportOut"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "422": {
+      "description": "清單格式錯誤或整批校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{term_id}:validate": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "校驗目前術語的結構化定義",
+    "operationId": "validate_model",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "校驗目前術語的結構化定義",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "term_id": {
+           "type": "integer"
+          },
+          "valid": {
+           "type": "boolean"
+          },
+          "modeled": {
+           "type": "boolean"
+          },
+          "issues": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "path": {
+              "type": "string"
+             },
+             "message": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "path",
+             "message"
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{term_id}/revision": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "讀取待審修訂及生效後的預覽",
+    "operationId": "read_model_revision",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "讀取待審修訂及生效後的預覽",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelRevision"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "丟棄草稿修訂",
+    "operationId": "discard_model_revision",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "丟棄草稿修訂"
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{term_id}/versions": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "列出已核准版本",
+    "operationId": "list_term_versions",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "列出已核准版本",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ModelVersion"
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{term_id}/versions/{version}": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "讀取術語版本快照",
+    "operationId": "get_term_version",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "讀取術語版本快照",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VersionSnapshot"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{term_id}/versions/{version}/diff": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "逐欄比較術語版本",
+    "operationId": "diff_term_versions",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "逐欄比較術語版本",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "term_id": {
+           "type": "integer"
+          },
+          "from": {
+           "type": "integer"
+          },
+          "to": {
+           "type": "integer"
+          },
+          "changes": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ModelChange"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{term_id}/lineage": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "追溯上游與下游依賴",
+    "operationId": "read_term_lineage",
+    "parameters": [
+     {
+      "name": "term_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "direction",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "up",
+        "down",
+        "both"
+       ]
+      }
+     },
+     {
+      "name": "depth",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "追溯上游與下游依賴",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "root": {
+           "$ref": "#/components/schemas/ModelTermRef"
+          },
+          "direction": {
+           "type": "string"
+          },
+          "depth": {
+           "type": "integer"
+          },
+          "nodes": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ModelTermRef"
+           }
+          },
+          "edges": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "from": {
+              "type": "integer"
+             },
+             "to": {
+              "type": "integer"
+             },
+             "kind": {
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
+  },
+  "/api/v1/entity-relations": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "列出實體關係",
+    "operationId": "list_entity_relations",
+    "parameters": [
+     {
+      "name": "entity",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "列出實體關係",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/EntityRelation"
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "建立實體關係",
+    "operationId": "create_entity_relation",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "建立實體關係",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntityRelation"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "domain": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
+         "cardinality": {
+          "enum": [
+           "one_to_one",
+           "one_to_many",
+           "many_to_one",
+           "many_to_many"
+          ]
+         },
+         "join_keys": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "from": {
+             "oneOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "string"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "id": {
+                 "type": "integer"
+                }
+               },
+               "required": [
+                "id"
+               ]
+              }
+             ]
+            },
+            "to": {
+             "oneOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "string"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "id": {
+                 "type": "integer"
+                }
+               },
+               "required": [
+                "id"
+               ]
+              }
+             ]
+            }
+           },
+           "required": [
+            "from",
+            "to"
+           ]
+          }
+         },
+         "description": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "from": {
+          "oneOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "string"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "id"
+            ]
+           }
+          ]
+         },
+         "to": {
+          "oneOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "string"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "id"
+            ]
+           }
+          ]
+         }
+        },
+        "required": [
+         "from",
+         "to",
+         "name",
+         "cardinality",
+         "join_keys"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/entity-relations/{id}": {
+   "patch": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "更新基數與關聯鍵",
+    "operationId": "update_entity_relation",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "更新基數與關聯鍵",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntityRelation"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "domain": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
+         "cardinality": {
+          "enum": [
+           "one_to_one",
+           "one_to_many",
+           "many_to_one",
+           "many_to_many"
+          ]
+         },
+         "join_keys": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "from": {
+             "oneOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "string"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "id": {
+                 "type": "integer"
+                }
+               },
+               "required": [
+                "id"
+               ]
+              }
+             ]
+            },
+            "to": {
+             "oneOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "string"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "id": {
+                 "type": "integer"
+                }
+               },
+               "required": [
+                "id"
+               ]
+              }
+             ]
+            }
+           },
+           "required": [
+            "from",
+            "to"
+           ]
+          }
+         },
+         "description": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "刪除實體關係",
+    "operationId": "delete_entity_relation",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "刪除實體關係"
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    }
+   }
+  },
+  "/api/v1/domains/{code}/releases": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "列出業務域發布",
+    "operationId": "list_domain_releases",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "列出業務域發布",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ModelRelease"
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "建立凍結發布",
+    "operationId": "freeze_domain_release",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "建立凍結發布",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelReleaseDetail"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "tag": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"
+         },
+         "notes": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "tag"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/domains/{code}/releases/{tag}": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "讀取發布與固定術語版本",
+    "operationId": "read_domain_release",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "讀取發布與固定術語版本",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelReleaseDetail"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
+  },
+  "/api/v1/domains/{code}/releases/{tag}:retire": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "退役指定發布",
+    "operationId": "retire_domain_release",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "退役指定發布",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelReleaseDetail"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     },
+     "403": {
+      "description": "沒有操作此資源的權限"
+     }
+    }
+   }
+  },
+  "/api/v1/domains/{code}/releases/{tag}/diff": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "比較術語版本與實體關係",
+    "operationId": "diff_domain_releases",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "比較術語版本與實體關係",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelReleaseDiff"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
+  },
+  "/api/v1/domains/{code}/releases/{tag}/manifest": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "匯出發布清單",
+    "operationId": "export_domain_release",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "yaml",
+        "json"
+       ],
+       "default": "yaml"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "匯出發布清單",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "domain": {
+           "type": "string"
+          },
+          "release": {
+           "type": "string"
+          },
+          "notes": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "created_at": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "terms": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": true
+           }
+          },
+          "entity_relations": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/EntityRelation"
+           }
+          }
+         }
+        }
+       },
+       "application/yaml": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "對象不存在"
+     },
+     "422": {
+      "description": "參數或模型無效"
+     }
+    }
+   }
   }
  },
  "components": {
@@ -4395,14 +6334,12 @@
     },
     "type": "object",
     "required": [
-     "id",
      "term_id",
      "text",
      "alias_type",
      "scope_domain",
      "scope_subject",
      "weight",
-     "source",
      "status"
     ],
     "title": "AliasBindingOut"
@@ -4508,6 +6445,10 @@
        }
       ],
       "title": "Dataset"
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -5583,8 +7524,6 @@
      "dataset_kind",
      "field",
      "location",
-     "id",
-     "term_id",
      "role",
      "expression",
      "filter",
@@ -6021,6 +7960,10 @@
       ],
       "title": "Today",
       "description": "相對時間的基準日，默認服務端當天"
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -6064,6 +8007,10 @@
      "took_ms": {
       "type": "integer",
       "title": "Took Ms"
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -6133,6 +8080,10 @@
        }
       ],
       "title": "Dataset"
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -6158,6 +8109,10 @@
      "took_ms": {
       "type": "integer",
       "title": "Took Ms"
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -6287,7 +8242,9 @@
           "dim_value",
           "entity",
           "time_expr",
-          "concept"
+          "concept",
+          "attribute",
+          "rule"
          ]
         },
         "type": "array"
@@ -6336,6 +8293,10 @@
       "default": [
        "bindings"
       ]
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -6373,6 +8334,10 @@
      "took_ms": {
       "type": "integer",
       "title": "Took Ms"
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
      }
     },
     "type": "object",
@@ -6869,6 +8834,14 @@
       "type": "array",
       "title": "Value Mappings",
       "default": []
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
+     },
+     "spec": {
+      "type": "object",
+      "description": "元模型摘要。指標的 dimensions 為有效分組維度。"
      }
     },
     "type": "object",
@@ -6934,6 +8907,10 @@
        }
       ],
       "title": "Definition"
+     },
+     "spec": {
+      "type": "object",
+      "description": "元模型摘要。指標的 dimensions 為有效分組維度。"
      }
     },
     "type": "object",
@@ -7002,7 +8979,9 @@
        "dim_value",
        "entity",
        "time_expr",
-       "concept"
+       "concept",
+       "attribute",
+       "rule"
       ],
       "title": "Term Type"
      },
@@ -7052,6 +9031,13 @@
       "type": "array",
       "title": "Aliases",
       "default": []
+     },
+     "spec": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "依術語類型選取的結構化定義。"
      }
     },
     "type": "object",
@@ -7111,7 +9097,9 @@
        "dim_value",
        "entity",
        "time_expr",
-       "concept"
+       "concept",
+       "attribute",
+       "rule"
       ],
       "title": "Term Type"
      },
@@ -7177,6 +9165,16 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Extra"
+     },
+     "spec": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "依術語類型選取的結構化定義。"
+     },
+     "revision": {
+      "$ref": "#/components/schemas/RevisionBrief"
      }
     },
     "type": "object",
@@ -7266,7 +9264,9 @@
          "dim_value",
          "entity",
          "time_expr",
-         "concept"
+         "concept",
+         "attribute",
+         "rule"
         ]
        },
        {
@@ -7319,6 +9319,19 @@
        }
       ],
       "title": "Extra"
+     },
+     "spec": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "依術語類型選取的結構化定義。"
+     },
+     "change_note": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -7545,13 +9558,737 @@
      "dataset_kind",
      "field",
      "location",
-     "id",
-     "term_id",
      "operator",
      "values",
      "display"
     ],
     "title": "ValueMappingOut"
+   },
+   "ModelTermRef": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "domain": {
+      "type": "string"
+     },
+     "term_type": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "code"
+    ]
+   },
+   "TermContext": {
+    "type": "object",
+    "properties": {
+     "term": {
+      "$ref": "#/components/schemas/TermOut"
+     },
+     "aliases": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AliasBindingOut"
+      }
+     },
+     "field_bindings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FieldBindingOut"
+      }
+     },
+     "value_mappings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ValueMappingOut"
+      }
+     },
+     "effective_dimensions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelTermRef"
+      }
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
+     }
+    },
+    "required": [
+     "term",
+     "aliases",
+     "field_bindings",
+     "value_mappings"
+    ]
+   },
+   "MetricExplanation": {
+    "type": "object",
+    "properties": {
+     "metric": {
+      "$ref": "#/components/schemas/TermOut"
+     },
+     "modeled": {
+      "type": "boolean"
+     },
+     "nodes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TermContext"
+      }
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
+     }
+    },
+    "required": [
+     "metric",
+     "modeled",
+     "nodes"
+    ]
+   },
+   "EntityModel": {
+    "type": "object",
+    "properties": {
+     "entity": {
+      "$ref": "#/components/schemas/TermOut"
+     },
+     "attributes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TermOut"
+      }
+     },
+     "relations": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/EntityRelation"
+      }
+     },
+     "metrics": {
+      "type": "array",
+      "items": {
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string"
+          }
+         }
+        }
+       ]
+      }
+     },
+     "rules": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelTermRef"
+      }
+     },
+     "release": {
+      "type": "string",
+      "description": "語義模型發布引用，例如 ecommerce@demo-v1"
+     },
+     "relations_recorded": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "entity",
+     "attributes",
+     "relations",
+     "metrics",
+     "rules"
+    ]
+   },
+   "ModelImport": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "const": 1
+     },
+     "domain": {
+      "type": "string"
+     },
+     "entities": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "definition": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "name"
+       ]
+      }
+     },
+     "attributes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "definition": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "name"
+       ]
+      }
+     },
+     "time_expressions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "definition": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "name"
+       ]
+      }
+     },
+     "rules": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "definition": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "name"
+       ]
+      }
+     },
+     "metrics": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "definition": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "name"
+       ]
+      }
+     },
+     "entity_relations": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "from": {},
+        "to": {},
+        "name": {
+         "type": "string"
+        },
+        "cardinality": {
+         "type": "string"
+        },
+        "join_keys": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "from": {},
+           "to": {}
+          }
+         }
+        }
+       },
+       "required": [
+        "from",
+        "to",
+        "name",
+        "cardinality",
+        "join_keys"
+       ]
+      }
+     }
+    },
+    "required": [
+     "domain"
+    ]
+   },
+   "ModelImportOut": {
+    "type": "object",
+    "properties": {
+     "applied": {
+      "type": "boolean"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "created": {
+      "type": "integer"
+     },
+     "updated": {
+      "type": "integer"
+     },
+     "unchanged": {
+      "type": "integer"
+     },
+     "errors": {
+      "type": "integer"
+     },
+     "detail": {
+      "type": "string"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "code": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "action": {
+         "enum": [
+          "create",
+          "update",
+          "unchanged"
+         ]
+        }
+       }
+      }
+     }
+    },
+    "required": [
+     "applied",
+     "dry_run",
+     "items",
+     "errors"
+    ]
+   },
+   "ModelChange": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "from": {},
+     "to": {}
+    },
+    "required": [
+     "path",
+     "from",
+     "to"
+    ]
+   },
+   "RevisionBrief": {
+    "type": "object",
+    "properties": {
+     "status": {
+      "enum": [
+       "draft",
+       "in_review"
+      ]
+     },
+     "base_version": {
+      "type": "integer"
+     },
+     "change_note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "updated_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "status",
+     "base_version"
+    ]
+   },
+   "ModelRevision": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/RevisionBrief"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "term_id": {
+        "type": "integer"
+       },
+       "changes": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/ModelChange"
+        }
+       },
+       "preview": {
+        "$ref": "#/components/schemas/TermOut"
+       },
+       "created_at": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "created_by": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "term_id",
+       "changes",
+       "preview"
+      ]
+     }
+    ]
+   },
+   "ModelVersion": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "integer"
+     },
+     "approved_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "approved_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "change_note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "version",
+     "approved_at"
+    ]
+   },
+   "VersionSnapshot": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ModelVersion"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "term_id": {
+        "type": "integer"
+       },
+       "snapshot": {
+        "type": "object",
+        "additionalProperties": true
+       }
+      },
+      "required": [
+       "snapshot",
+       "term_id"
+      ]
+     }
+    ]
+   },
+   "ModelRelease": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "domain": {
+      "type": "string"
+     },
+     "tag": {
+      "type": "string"
+     },
+     "ref": {
+      "type": "string"
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "enum": [
+       "active",
+       "retired"
+      ]
+     },
+     "created_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "item_count": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "domain",
+     "tag",
+     "ref",
+     "status",
+     "created_at",
+     "item_count"
+    ]
+   },
+   "ModelReleaseDetail": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ModelRelease"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "items": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "term": {
+           "$ref": "#/components/schemas/ModelTermRef"
+          },
+          "version": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "term",
+          "version"
+         ]
+        }
+       }
+      },
+      "required": [
+       "items"
+      ]
+     }
+    ]
+   },
+   "ModelReleaseDiff": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "from": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "to": {
+      "type": "string"
+     },
+     "added": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "term": {
+         "$ref": "#/components/schemas/ModelTermRef"
+        },
+        "version": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "term",
+        "version"
+       ]
+      }
+     },
+     "removed": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "term": {
+         "$ref": "#/components/schemas/ModelTermRef"
+        },
+        "version": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "term",
+        "version"
+       ]
+      }
+     },
+     "changed": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "term": {
+         "$ref": "#/components/schemas/ModelTermRef"
+        },
+        "from_version": {
+         "type": "integer"
+        },
+        "to_version": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "term",
+        "from_version",
+        "to_version"
+       ]
+      }
+     },
+     "relation_changes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelChange"
+      },
+      "description": "依穩定的實體關係 id 比較。舊發布缺少關係快照時省略。"
+     }
+    },
+    "required": [
+     "domain",
+     "from",
+     "to",
+     "added",
+     "removed",
+     "changed"
+    ]
+   },
+   "EntityRelation": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "from": {
+      "$ref": "#/components/schemas/ModelTermRef"
+     },
+     "to": {
+      "$ref": "#/components/schemas/ModelTermRef"
+     },
+     "name": {
+      "type": "string"
+     },
+     "cardinality": {
+      "type": "string"
+     },
+     "join_keys": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "from": {
+         "$ref": "#/components/schemas/ModelTermRef"
+        },
+        "to": {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       },
+       "required": [
+        "from",
+        "to"
+       ]
+      }
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "from",
+     "to",
+     "name",
+     "cardinality",
+     "join_keys"
+    ]
    }
   }
  }

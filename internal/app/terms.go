@@ -43,14 +43,14 @@ type TermPage struct {
 
 // AliasBindingOut 別名綁定。
 type AliasBindingOut struct {
-	ID           int64   `json:"id"`
+	ID           int64   `json:"id,omitempty"`
 	TermID       int64   `json:"term_id"`
 	Text         string  `json:"text"`
 	AliasType    string  `json:"alias_type"`
 	ScopeDomain  *string `json:"scope_domain"`
 	ScopeSubject *string `json:"scope_subject"`
 	Weight       float64 `json:"weight"`
-	Source       string  `json:"source"`
+	Source       string  `json:"source,omitempty"`
 	Status       string  `json:"status"`
 }
 
@@ -116,6 +116,15 @@ func scanTerm(row pgx.Row) (*TermOut, error) {
 // GetTerm 按 id 查術語，不存在返回 404。
 func (s *Service) GetTerm(ctx context.Context, tx pgx.Tx, id int64) (*TermOut, error) {
 	t, err := scanTerm(tx.QueryRow(ctx, termSelect+` WHERE t.id = $1`, id))
+	if store.IsNoRows(err) {
+		return nil, domain.NotFound("術語不存在：%d", id)
+	}
+	return t, err
+}
+
+// lockTerm 序列化同一術語的修訂與審批，確保版本快照在並行提交時只建立一次。
+func lockTerm(ctx context.Context, tx pgx.Tx, id int64) (*TermOut, error) {
+	t, err := scanTerm(tx.QueryRow(ctx, termSelect+" WHERE t.id=$1 FOR NO KEY UPDATE OF t", id))
 	if store.IsNoRows(err) {
 		return nil, domain.NotFound("術語不存在：%d", id)
 	}
@@ -235,7 +244,7 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 // UpdateTerm 局部更新術語：草稿 / 審核中的術語直接修改；已發布的術語修改存為待審修訂，
 // 審批後才生效並升版本（當前發布版在此期間繼續對外）；已廢棄不可改。note 是修訂說明，只用於已發布術語。
 func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch, note *string) (*TermOut, error) {
-	t, err := s.GetTerm(ctx, tx, id)
+	t, err := lockTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +326,7 @@ func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Princi
 // Transition 執行生命週期動作。審批時一併發布草稿別名並寫版本快照；廢棄時可指定替代術語。
 // 已發布術語有待審修訂時，submit / reject / approve 作用於修訂（見 reviewRevision）。
 func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, action string, replacedBy *int64) (*TermOut, error) {
-	t, err := s.GetTerm(ctx, tx, id)
+	t, err := lockTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}

@@ -72,7 +72,7 @@ func orNil(v any) any {
 // shapeTerm 術語摘要：id、code、name、type、domain（可選 definition）。
 func shapeTerm(t map[string]any, withDefinition bool) map[string]any {
 	out := map[string]any{}
-	for _, k := range []string{"id", "code", "name", "type", "domain"} {
+	for _, k := range []string{"id", "code", "name", "type", "domain", "spec"} {
 		out[k] = t[k]
 	}
 	if withDefinition {
@@ -186,7 +186,7 @@ func shapeNormalize(r map[string]any) map[string]any {
 		unmatched = append(unmatched, obj(u)["text"])
 	}
 	return dropEmpty(map[string]any{
-		"query_id": r["query_id"], "normalized_text": r["normalized_text"], "entities": ents,
+		"query_id": r["query_id"], "release": r["release"], "normalized_text": r["normalized_text"], "entities": ents,
 		"needs_confirmation": r["needs_confirmation"], "unmatched": unmatched,
 	})
 }
@@ -218,7 +218,7 @@ func shapeSearch(r map[string]any) map[string]any {
 	for _, h := range arr(r["hits"]) {
 		hits = append(hits, shapeHit(obj(h)))
 	}
-	out := map[string]any{"query_id": r["query_id"], "hits": hits}
+	out := clean(map[string]any{"query_id": r["query_id"], "release": r["release"], "hits": hits})
 	for k, v := range searchStatus(r) {
 		out[k] = v
 	}

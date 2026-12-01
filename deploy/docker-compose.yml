@@ -100,6 +100,7 @@ services:
     volumes:
       - warehouse:/var/lib/mysql
       - ../scripts/demo/dw_schema.sql:/docker-entrypoint-initdb.d/00-dw.sql:ro
+      - ../scripts/demo/order_schema.sql:/docker-entrypoint-initdb.d/01-order.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 3s

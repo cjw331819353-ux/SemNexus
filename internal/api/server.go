@@ -183,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 			r.Delete("/value-mappings/{id}", s.deleteTermBinding(true))
 			r.Post("/bindings/lookup", s.lookupBindings)
 			r.Post("/bindings:import", s.importBindings)
+			r.Post("/metamodel:import", s.importMetamodel)
 
 			// 統一語義元模型（M5.1）：語義關係、實體關係、實體模型；術語 spec 隨 /terms 一起讀寫
 			r.Get("/terms/{ref}/relations", s.listTermRelations)
@@ -193,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 			r.Patch("/entity-relations/{id}", s.updateEntityRelation)
 			r.Delete("/entity-relations/{id}", s.deleteEntityRelation)
 			r.Get("/entities/{ref}/model", s.entityModel)
+			r.Get("/metrics/{ref}/explain", s.explainMetric)
 
 			// 版本與發布（M5.2）：待審修訂、版本快照、依賴追溯、語義模型發布
 			r.Get("/terms/{ref}/revision", s.getRevision)
@@ -237,6 +239,19 @@ func (s *Server) lexicon(w http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Token")), []byte(expected)) != 1 {
 		writeError(w, r, domain.Unauthorized("內部接口密鑰無效"))
+		return
+	}
+	if r.URL.Query().Has("release_id") {
+		id, err := queryInt(r, "release_id", 0, 1, 1<<53-1)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		out, err := store.ReleaseLexicon(r.Context(), s.lexiconPool, int64(id))
+		if store.IsNoRows(err) {
+			err = domain.NotFound("發布不存在")
+		}
+		respond(w, r, http.StatusOK, out, err)
 		return
 	}
 	out, err := store.LexiconSnapshot(r.Context(), s.lexiconPool)

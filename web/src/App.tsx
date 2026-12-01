@@ -1,5 +1,7 @@
 import {
   ApartmentOutlined,
+  ClusterOutlined,
+  HistoryOutlined,
   ApiOutlined,
   AuditOutlined,
   BookOutlined,
@@ -9,8 +11,10 @@ import {
   ImportOutlined,
   TeamOutlined,
   LogoutOutlined,
+  MenuOutlined,
 } from "@ant-design/icons";
-import { Button, Layout, Menu, Space, Tag } from "antd";
+import { Button, Drawer, Layout, Menu, Space, Tag } from "antd";
+import { useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AccountGate } from "./components/AccountGate";
 import { roles, type Account } from "./api/account";
@@ -22,14 +26,18 @@ import ImportPage from "./pages/Import";
 import PlaygroundPage from "./pages/Playground";
 import SuggestionsPage from "./pages/Suggestions";
 import TermsPage from "./pages/Terms";
+import EntityModels from "./pages/EntityModels";
+import Releases from "./pages/Releases";
 
 const MENU = [
   { key: "/", icon: <DashboardOutlined />, label: "概覽" },
   { key: "/playground", icon: <ExperimentOutlined />, label: "語義調試" },
   { key: "/terms", icon: <BookOutlined />, label: "術語與黑話" },
+  { key: "/models", icon: <ClusterOutlined />, label: "實體模型" },
+  { key: "/releases", icon: <HistoryOutlined />, label: "語義發布" },
   { key: "/domains", icon: <ApartmentOutlined />, label: "業務域 / 主題域" },
   { key: "/datasources", icon: <ApiOutlined />, label: "數據源" },
-  { key: "/import", icon: <ImportOutlined />, label: "映射導入" },
+  { key: "/import", icon: <ImportOutlined />, label: "清單導入" },
   { key: "/suggestions", icon: <AuditOutlined />, label: "建議審核" },
 ];
 
@@ -44,12 +52,12 @@ export default function App() {
 function Console({ account, logout }: { account: Account; logout: () => Promise<void> }) {
   const nav = useNavigate();
   const loc = useLocation();
+  const [mobileNav, setMobileNav] = useState(false);
   const menu = account.role === "admin" ? [...MENU, { key: "/accounts", icon: <TeamOutlined />, label: "帳號管理" }] : MENU;
   const selected = menu.find((m) => m.key !== "/" && loc.pathname.startsWith(m.key))?.key ?? "/";
 
-  return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Layout.Sider width={224} theme="light" style={{ borderRight: "1px solid var(--border)" }}>
+  // 電腦側欄與窄螢幕抽屜共用同一份路由與角色清單。
+  const navigation = <>
         <div className="brand">
           <div className="brand-mark" />
           SemNexus
@@ -57,27 +65,36 @@ function Console({ account, logout }: { account: Account; logout: () => Promise<
         <div style={{ padding: "0 20px 12px" }}>
           <div className="aurora-bar" />
         </div>
-        <Menu mode="inline" selectedKeys={[selected]} items={menu} onClick={(e) => nav(e.key)} />
+        <Menu mode="inline" selectedKeys={[selected]} items={menu} onClick={(e) => { nav(e.key); setMobileNav(false); }} />
+  </>;
+  return (
+    <Layout style={{ minHeight: "100vh" }}>
+      <Layout.Sider className="console-sider" width={224} theme="light" style={{ borderRight: "1px solid var(--border)" }}>
+        {navigation}
       </Layout.Sider>
+      <Drawer title="導覽" open={mobileNav} placement="left" width={245} onClose={() => setMobileNav(false)} styles={{ body: { padding: 0 } }}>{navigation}</Drawer>
       <Layout>
-        <Layout.Header
+        <Layout.Header className="console-header"
           style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, padding: "0 24px" }}
         >
-          <Button icon={<FileTextOutlined />} href="/docs" target="_blank">
-            API 文檔
+          <Button className="mobile-menu-button" aria-label="開啟導覽" icon={<MenuOutlined />} onClick={() => setMobileNav(true)} />
+          <Button aria-label="API 文檔" icon={<FileTextOutlined />} href="/docs" target="_blank">
+            <span className="console-docs-label">API 文檔</span>
           </Button>
-          <Space><span>{account.display_name}</span><Tag>{roles[account.role]}</Tag></Space>
+          <Space className="account-identity"><span className="account-name">{account.display_name}</span><Tag>{roles[account.role]}</Tag></Space>
           <Button icon={<LogoutOutlined />} onClick={logout}>登出</Button>
         </Layout.Header>
         <Layout.Content>
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/playground" element={<PlaygroundPage />} />
-            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/terms" element={<TermsPage role={account.role} />} />
+            <Route path="/models" element={<EntityModels writable={account.role !== "reader"} />} />
+            <Route path="/releases" element={<Releases reviewer={account.role === "reviewer" || account.role === "admin"} />} />
             <Route path="/domains" element={<DomainsPage />} />
             <Route path="/datasources" element={<DataSourcesPage canConfigure={account.role === "admin"} />} />
             {account.role === "admin" && <Route path="/accounts" element={<Accounts currentID={account.id} />} />}
-            <Route path="/import" element={<ImportPage />} />
+            <Route path="/import" element={<ImportPage writable={account.role !== "reader"} />} />
             <Route path="/suggestions" element={<SuggestionsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

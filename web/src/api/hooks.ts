@@ -22,21 +22,27 @@ export function useQuery<T>(fetcher: () => Promise<T> | null, deps: unknown[]): 
   const [error, setError] = useState<ApiError | Error>();
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
+  const previousDeps = useRef<unknown[]>([]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
+    const id = ++seq.current;
+    setError(undefined);
+    // 同組參數刷新時沿用原畫面，切換對象時立即清走舊資料。
+    const changed = deps.length !== previousDeps.current.length || deps.some((v, i) => !Object.is(v, previousDeps.current[i]));
+    previousDeps.current = deps;
     const p = fetcher();
+    if (changed || !p) setData(undefined);
     if (!p) {
-      setData(undefined);
+      setLoading(false);
       return;
     }
-    const id = ++seq.current;
     setLoading(true);
-    setError(undefined);
     p.then((d) => id === seq.current && setData(d))
       .catch((e) => id === seq.current && setError(e))
       .finally(() => id === seq.current && setLoading(false));
+    return () => { ++seq.current; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
 

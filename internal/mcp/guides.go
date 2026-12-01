@@ -35,7 +35,7 @@ type Guide struct {
 // guideMeta 指南的元數據；順序即 available_topics 與 Topics 的順序。
 var guideMeta = []Guide{
 	{Topic: "overview", Title: "SemNexus 使用總覽", Summary: "是什麼、必須遵守的規則、工具地圖",
-		Related: []string{"normalize", "sql", "api", "lookup", "curation", "parameters"}},
+		Related: []string{"normalize", "sql", "api", "lookup", "metamodel", "curation", "parameters"}},
 	{Topic: "normalize", Title: "業務問題歸一化", Summary: "黑話 / 口語 → 標準術語 → 字段 / 時間範圍",
 		Related: []string{"sql", "api", "parameters"}},
 	{Topic: "sql", Title: "查數與寫 SQL", Summary: "只用平台登記的綁定組裝 SQL",
@@ -43,6 +43,7 @@ var guideMeta = []Guide{
 	{Topic: "api", Title: "通過 API 查數", Summary: "用 API 綁定組裝接口調用、讀取響應字段",
 		Related: []string{"normalize", "sql", "parameters"}},
 	{Topic: "lookup", Title: "解釋術語", Summary: "XX 是什麼意思 / 口徑是什麼", Related: []string{"parameters"}},
+	{Topic: "metamodel", Title: "解讀指標與實體模型", Summary: "計算依賴、可用維度、關聯鍵與固定發布", Related: []string{"sql", "lookup"}},
 	{Topic: "curation", Title: "詞庫整理", Summary: "從文檔挖掘黑話、去重、提交建議", Related: []string{"lookup"}},
 	{Topic: "parameters", Title: "參數約定與錯誤處理", Summary: "所有參數的取值、得分含義、錯誤碼"},
 }
@@ -69,7 +70,7 @@ func init() {
 // ServerInstructions 是初始化時下發給客戶端的摘要。
 const ServerInstructions = "SemNexus：企業業務黑話 / 口語 → 標準術語 → 數據字段的語義服務。\n" +
 	"首次使用或不確定怎麼調用時，先調用 get_usage_guide（默認 overview），按任務再讀 " +
-	"normalize / sql / api / lookup / curation / parameters 指南。\n" +
+	"normalize / sql / api / lookup / metamodel / curation / parameters 指南。\n" +
 	"核心規則：業務口語先 normalize_text；needs_confirmation 必須問用戶；unmatched 不臆測；" +
 	"寫 SQL / 調 API 只用返回的綁定；suggest_alias 需審核才生效。"
 

@@ -160,7 +160,7 @@ func router(r recorded) (int, any) {
 }
 
 var allTools = []string{"get_usage_guide", "list_domains", "normalize_text", "search_terms", "resolve_terms",
-	"get_term", "get_field_mapping", "get_dataset", "submit_feedback", "suggest_alias", "extract_glossary_candidates"}
+	"get_term", "explain_metric", "get_entity_model", "get_field_mapping", "get_dataset", "submit_feedback", "suggest_alias", "extract_glossary_candidates"}
 
 func TestToolsRegistered(t *testing.T) {
 	cs, _ := connect(t, router, "ecommerce")
@@ -463,4 +463,56 @@ func reflectEqual(a, b any) bool {
 	x, _ := json.Marshal(va)
 	y, _ := json.Marshal(vb)
 	return string(x) == string(y)
+}
+
+// TestModelConsumers 驗證工具把發布引用傳給 REST，並在精簡回應中保留可用維度與指標類型。
+func TestModelConsumers(t *testing.T) {
+	const release = "ecommerce@demo-v1"
+	spec := map[string]any{"kind": "derived", "dimensions": []any{"order.status"}}
+	term := map[string]any{"id": 1, "spec": spec}
+	hit := map[string]any{"term": term}
+	cs, b := connect(t, func(r recorded) (int, any) {
+		switch r.Path {
+		case "/search":
+			return 200, map[string]any{"hits": []any{hit}, "release": release}
+		case "/resolve":
+			return 200, map[string]any{"results": []any{map[string]any{"hit": hit}}, "release": release}
+		case "/normalize":
+			return 200, map[string]any{"entities": []any{hit}, "release": release}
+		case "/bindings/lookup":
+			return 200, []any{map[string]any{"spec": spec, "release": release}}
+		default:
+			return 200, map[string]any{"release": release}
+		}
+	}, "another_domain")
+	for _, tc := range []struct {
+		name, path string
+		args       map[string]any
+	}{
+		{"get_term", "/terms/1/context", map[string]any{"term_id": 1}}, {"explain_metric", "/metrics/1/explain", map[string]any{"term_id": 1}},
+		{"get_entity_model", "/entities/1/model", map[string]any{"term_id": 1}}, {"search_terms", "/search", map[string]any{"query": "GMV"}},
+		{"resolve_terms", "/resolve", map[string]any{"phrases": []string{"GMV"}}}, {"normalize_text", "/normalize", map[string]any{"text": "GMV"}},
+		{"get_field_mapping", "/bindings/lookup", map[string]any{"term_ids": []int64{1}}},
+	} {
+		tc.args["release"] = release
+		out := call(t, cs, tc.name, tc.args)
+		calls := b.list()
+		last := calls[len(calls)-1]
+		if last.Path != tc.path {
+			t.Fatalf("%s 路徑錯誤：%s", tc.name, last.Path)
+		}
+		if last.Body["domain"] != nil || last.Body["domains"] != nil {
+			t.Fatalf("%s 的發布被部署預設域排除", tc.name)
+		}
+		if last.Method == "GET" {
+			if !slices.Contains(last.Query["release"], release) || out["release"] != release {
+				t.Fatalf("%s 未固定發布", tc.name)
+			}
+		} else {
+			raw, _ := json.Marshal(out)
+			if last.Body["release"] != release || !strings.Contains(string(raw), release) || !strings.Contains(string(raw), "order.status") {
+				t.Fatalf("%s 遺失發布或摘要：%s", tc.name, raw)
+			}
+		}
+	}
 }

@@ -16,6 +16,7 @@ import (
 
 // NormalizeRequest 的 today 使用 ISO 日期；未指定時取配置時區的當天。
 type NormalizeRequest struct {
+	Release string  `json:"release,omitempty"`
 	Text    string  `json:"text"`
 	Domain  *string `json:"domain"`
 	Dataset *string `json:"dataset"`
@@ -24,7 +25,7 @@ type NormalizeRequest struct {
 
 // fallbackResults 批量分析提取後剩餘的片段，各取五個全文與向量候選交給 Rank。
 func (s *Service) fallbackResults(ctx context.Context, tx pgx.Tx, f searchScope, spans []*pb.Span) ([]*pb.FallbackResult, error) {
-	f.DatasetID = 0 // normalize 的 dataset 僅限定輸出綁定，不能改變實體消歧。
+	f.DatasetID, f.DatasetRef = 0, "" // normalize 的 dataset 僅限定輸出綁定，不能改變實體消歧。
 	texts := make([]string, len(spans))
 	for i, span := range spans {
 		texts[i] = span.Normalized
@@ -102,10 +103,11 @@ func entityFor(e *pb.Entity, index int, meta map[int64]brief, bound map[int64]bi
 // Normalize 編排 Extract、片段召回與 Rank，以 Unicode 字符偏移拼回原文，在同一事務寫入反饋索引。
 func (s *Service) Normalize(ctx context.Context, tx pgx.Tx, actor domain.Principal, req NormalizeRequest) (map[string]any, error) {
 	start := time.Now()
-	f, err := s.scope(ctx, tx, oneDomain(req.Domain), optional(req.Dataset))
+	f, err := s.scope(ctx, tx, oneDomain(req.Domain), optional(req.Dataset), req.Release)
 	if err != nil {
 		return nil, err
 	}
+	ctx = f.engineContext(ctx)
 	today := start.In(s.Config.Search.Timezone).Format(time.DateOnly)
 	if req.Today != nil {
 		today = *req.Today
@@ -131,11 +133,11 @@ func (s *Service) Normalize(ctx context.Context, tx pgx.Tx, actor domain.Princip
 			tops = append(tops, e.Candidates[0].TermId)
 		}
 	}
-	meta, err := briefs(ctx, tx, ids)
+	meta, err := s.newModelReader(ctx, tx, f.ReleaseID).briefs(ids)
 	if err != nil {
 		return nil, err
 	}
-	bound, err := bindings(ctx, tx, tops, f.DatasetID, true)
+	bound, err := f.queryBindings(ctx, tx, tops, true)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +175,9 @@ func (s *Service) Normalize(ctx context.Context, tx pgx.Tx, actor domain.Princip
 		words = append(words, span.Text)
 	}
 	resp, err := logQuery(ctx, tx, actor, "normalize", req.Text, req, map[string]any{"entities": logged, "unmatched": words}, start)
+	if req.Release != "" {
+		resp["release"] = req.Release
+	}
 	resp["normalized_text"], resp["entities"], resp["needs_confirmation"], resp["unmatched"] = text.String(), entities, pending, unmatched
 	return resp, err
 }
