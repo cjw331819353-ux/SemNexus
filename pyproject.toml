@@ -1,0 +1,73 @@
+[project]
+name = "semnexus"
+version = "0.1.0"
+description = "SemNexus 語義管理平台 monorepo（service + mcp + sdk + skills）"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["service", "mcp", "sdk"]
+
+[tool.uv.sources]
+semnexus-service = { workspace = true }
+semnexus-mcp = { workspace = true }
+semnexus-client = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.8",
+  "import-linter>=2.1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = [
+  "B008",  # FastAPI Depends() 默認參數
+  "E501",  # 行寬交給 ruff format；中文字符串常超寬
+]
+
+[tool.pytest.ini_options]
+testpaths = ["service/tests", "mcp/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+
+# 依賴方向約束：mcp 只能通過 sdk 訪問 service
+[tool.importlinter]
+root_packages = ["semnexus", "semnexus_mcp", "semnexus_client"]
+
+[[tool.importlinter.contracts]]
+name = "mcp 不得直接依賴 service"
+type = "forbidden"
+source_modules = ["semnexus_mcp"]
+forbidden_modules = ["semnexus"]
+
+[[tool.importlinter.contracts]]
+name = "sdk 不得依賴 service / mcp"
+type = "forbidden"
+source_modules = ["semnexus_client"]
+forbidden_modules = ["semnexus", "semnexus_mcp"]
+
+[[tool.importlinter.contracts]]
+name = "service 分層"
+type = "layers"
+layers = [
+  "semnexus.api",
+  "semnexus.app",
+  "semnexus.retrieval | semnexus.normalize",
+  "semnexus.nlp",
+  "semnexus.domain",
+]
+containers = []
+
+[tool.ruff.lint.isort]
+known-first-party = ["semnexus", "semnexus_mcp", "semnexus_client"]

@@ -1,0 +1,67 @@
+name: semnexus
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: deploy/docker/python.Dockerfile
+  image: semnexus:dev
+  environment: &app-env
+    SEMNEXUS_DATABASE_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
+    SEMNEXUS_API_KEYS: dev-admin-key:admin:dev-admin,dev-reader-key:reader:dev-reader
+    SEMNEXUS_EMBEDDING_PROVIDER: ${SEMNEXUS_EMBEDDING_PROVIDER:-hash}
+    SEMNEXUS_EMBEDDING_MODEL: ${SEMNEXUS_EMBEDDING_MODEL:-bge-m3}
+    SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
+    SEMNEXUS_EMBEDDING_BASE_URL: ${SEMNEXUS_EMBEDDING_BASE_URL:-}
+    SEMNEXUS_EMBEDDING_API_KEY: ${SEMNEXUS_EMBEDDING_API_KEY:-}
+    SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_INDEX_SYNC:-true}
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: semnexus
+      POSTGRES_PASSWORD: semnexus
+      POSTGRES_DB: semnexus
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U semnexus"]
+      interval: 3s
+      retries: 20
+
+  service:
+    <<: *app
+    command: sh -c "cd service && alembic upgrade head && semnexus-api"
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      retries: 20
+
+  worker:
+    <<: *app
+    command: semnexus-worker
+    depends_on:
+      service:
+        condition: service_healthy
+
+  # 遠程 MCP（Streamable HTTP）；本地 Agent 一般用 stdio，見 plugin/.mcp.json
+  mcp:
+    <<: *app
+    profiles: ["mcp"]
+    command: semnexus-mcp --transport streamable-http --host 0.0.0.0 --port 8001
+    environment:
+      SEMNEXUS_BASE_URL: http://service:8000/api/v1
+      SEMNEXUS_API_KEY: dev-reader-key
+    ports: ["8001:8001"]
+    depends_on:
+      service:
+        condition: service_healthy
+
+volumes:
+  pgdata:

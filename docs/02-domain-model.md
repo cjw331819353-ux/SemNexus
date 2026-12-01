@@ -1,0 +1,214 @@
+# 02 · 領域模型
+
+## 1. 概念關係
+
+```mermaid
+erDiagram
+    BUSINESS_DOMAIN ||--o{ SUBJECT_AREA : contains
+    SUBJECT_AREA ||--o{ SUBJECT_AREA : "parent of"
+    BUSINESS_DOMAIN ||--o{ TERM : owns
+    SUBJECT_AREA ||--o{ TERM : classifies
+    TERM ||--o{ ALIAS_BINDING : "referred by"
+    ALIAS ||--o{ ALIAS_BINDING : binds
+    TERM ||--o{ FIELD_BINDING : "maps to"
+    DATASET ||--o{ DATASET_FIELD : has
+    DATASET_FIELD ||--o{ FIELD_BINDING : "bound by"
+    TERM ||--o{ VALUE_MAPPING : "enum values"
+    TERM ||--o{ TERM_RELATION : relates
+```
+
+| 概念 | 說明 | 例子 |
+|------|------|------|
+| **業務域** BusinessDomain | 一級分類，相對穩定，通常對應部門 / 業務線，由平台管理員維護 | 電商、金融、供應鏈、人力 |
+| **主題域** SubjectArea | 掛在業務域下的可選分類，支持多級樹，業務方可按實際場景**隨時新增** | 電商 › 交易、電商 › 用戶 › 會員 |
+| **術語** Term | 標準概念（唯一的「正式說法」），帶定義、類型、負責人 | 「成交總額」「高價值客戶」 |
+| **別名** Alias | 黑話、縮寫、口語、英文、錯別字等非正式說法 | 「GMV」「大客」「流水」 |
+| **別名綁定** AliasBinding | 別名 → 術語的多對多映射，**帶作用域與權重** | 「大客」在電商域 → 高價值客戶；在 B2B 域 → 大客戶（KA） |
+| **數據集 / 字段** Dataset / DatasetField | 數據資產元數據（可從數據目錄同步） | `dws_trade_d.gmv_amt` |
+| **字段綁定** FieldBinding | 術語 → 字段（指標 / 維度），可帶表達式與過濾 | 成交總額 → `SUM(gmv_amt)` where `order_status<>'CANCEL'` |
+| **值映射** ValueMapping | 術語（或別名）→ 某字段的具體枚舉值 | 「白金卡」→ `card_level='P'`；「大客」→ `customer_level IN ('VIP3','VIP4')` |
+| **術語關係** TermRelation | 上下位、相關、反義、替代（廢棄術語指向新術語） | 「淨利潤」is_a「利潤」 |
+
+> 「黑話 → 數據集字段值」由 **Alias → Term → ValueMapping** 兩跳完成：別名只負責「說的是哪個概念」，值映射負責「這個概念在哪個字段取什麼值」。這樣同一概念換了數據集只需改映射，別名不用動。
+
+## 2. 術語類型（term_type）
+
+| 類型 | 含義 | 典型綁定 |
+|------|------|---------|
+| `metric` | 指標 | FieldBinding（聚合表達式） |
+| `dimension` | 維度 | FieldBinding（字段） |
+| `dim_value` | 維度取值 / 枚舉值 | ValueMapping |
+| `entity` | 業務實體 | 數據集 |
+| `time_expr` | 時間口徑（本月、上季度、財年） | 規則（見 03 文檔） |
+| `concept` | 純業務概念，無直接數據綁定 | — |
+
+## 3. 表結構（PostgreSQL，核心字段）
+
+> 以下為設計稿；落地版本以 `service/migrations/versions/0001_initial.py` 為準。與設計稿的差異：
+> 主題域 `path` 用 `VARCHAR + text_pattern_ops` 前綴索引代替 `ltree`（免裝擴展）；`filter`、`values` 是 SQL 保留字，
+> 列名改為 `filter_expr`、`match_values`（API 字段名不變）；`alias_binding` 唯一約束使用 `NULLS NOT DISTINCT`（PG15+）。
+
+```sql
+-- 業務域
+CREATE TABLE business_domain (
+  id            BIGSERIAL PRIMARY KEY,
+  code          VARCHAR(64) UNIQUE NOT NULL,   -- ecommerce
+  name          VARCHAR(128) NOT NULL,         -- 電商
+  description   TEXT,
+  owner         VARCHAR(128),
+  status        VARCHAR(16) NOT NULL DEFAULT 'active',
+  created_at    TIMESTAMPTZ DEFAULT now(),
+  updated_at    TIMESTAMPTZ DEFAULT now()
+);
+
+-- 主題域（樹形，可動態增刪）
+CREATE TABLE subject_area (
+  id            BIGSERIAL PRIMARY KEY,
+  domain_id     BIGINT NOT NULL REFERENCES business_domain(id),
+  parent_id     BIGINT REFERENCES subject_area(id),
+  code          VARCHAR(64) NOT NULL,
+  name          VARCHAR(128) NOT NULL,
+  path          LTREE,                          -- ecommerce.trade.order，便於子樹查詢
+  description   TEXT,
+  sort_order    INT DEFAULT 0,
+  status        VARCHAR(16) NOT NULL DEFAULT 'active',
+  UNIQUE (domain_id, code)
+);
+
+-- 術語
+CREATE TABLE term (
+  id            BIGSERIAL PRIMARY KEY,
+  domain_id     BIGINT NOT NULL REFERENCES business_domain(id),
+  subject_id    BIGINT REFERENCES subject_area(id),   -- 主題域可選
+  code          VARCHAR(128) NOT NULL,
+  name          VARCHAR(256) NOT NULL,                -- 標準名稱
+  name_en       VARCHAR(256),
+  term_type     VARCHAR(32) NOT NULL,
+  definition    TEXT,
+  formula       TEXT,                                 -- 業務口徑說明
+  owner         VARCHAR(128),
+  status        VARCHAR(16) NOT NULL DEFAULT 'draft', -- draft/in_review/published/deprecated
+  version       INT NOT NULL DEFAULT 1,
+  replaced_by   BIGINT REFERENCES term(id),
+  extra         JSONB DEFAULT '{}',
+  created_by    VARCHAR(128), created_at TIMESTAMPTZ DEFAULT now(),
+  updated_by    VARCHAR(128), updated_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE (domain_id, code)
+);
+
+-- 別名文本（去重存儲）
+CREATE TABLE alias (
+  id            BIGSERIAL PRIMARY KEY,
+  text          VARCHAR(256) NOT NULL,
+  text_norm     VARCHAR(256) NOT NULL,   -- 歸一化後（簡體/半角/小寫），用於匹配
+  pinyin        VARCHAR(512),            -- 拼音，用於同音容錯
+  UNIQUE (text_norm)
+);
+
+-- 別名 → 術語 綁定（帶作用域）
+CREATE TABLE alias_binding (
+  id            BIGSERIAL PRIMARY KEY,
+  alias_id      BIGINT NOT NULL REFERENCES alias(id),
+  term_id       BIGINT NOT NULL REFERENCES term(id),
+  alias_type    VARCHAR(32) NOT NULL,    -- slang/abbr/colloquial/english/typo/legacy
+  scope_domain_id  BIGINT REFERENCES business_domain(id),  -- NULL = 全局
+  scope_subject_id BIGINT REFERENCES subject_area(id),
+  weight        REAL NOT NULL DEFAULT 1.0,
+  source        VARCHAR(32) DEFAULT 'manual', -- manual/import/mined/mcp_suggest
+  status        VARCHAR(16) NOT NULL DEFAULT 'draft',
+  UNIQUE (alias_id, term_id, scope_domain_id, scope_subject_id)
+);
+
+-- 數據集與字段（可由數據目錄同步）
+CREATE TABLE dataset (
+  id BIGSERIAL PRIMARY KEY, source VARCHAR(64), catalog VARCHAR(128),
+  schema_name VARCHAR(128), table_name VARCHAR(256) NOT NULL,
+  description TEXT, domain_id BIGINT REFERENCES business_domain(id)
+);
+CREATE TABLE dataset_field (
+  id BIGSERIAL PRIMARY KEY, dataset_id BIGINT NOT NULL REFERENCES dataset(id),
+  name VARCHAR(256) NOT NULL, data_type VARCHAR(64), description TEXT,
+  UNIQUE (dataset_id, name)
+);
+
+-- 術語 → 字段
+CREATE TABLE field_binding (
+  id BIGSERIAL PRIMARY KEY,
+  term_id    BIGINT NOT NULL REFERENCES term(id),
+  field_id   BIGINT NOT NULL REFERENCES dataset_field(id),
+  role       VARCHAR(16) NOT NULL,     -- metric/dimension/filter/key
+  expression TEXT,                     -- SUM(gmv_amt)
+  filter     TEXT,                     -- order_status <> 'CANCEL'
+  is_primary BOOLEAN DEFAULT false,
+  status     VARCHAR(16) NOT NULL DEFAULT 'draft'
+);
+
+-- 術語 → 具體字段值
+CREATE TABLE value_mapping (
+  id BIGSERIAL PRIMARY KEY,
+  term_id    BIGINT NOT NULL REFERENCES term(id),
+  field_id   BIGINT NOT NULL REFERENCES dataset_field(id),
+  operator   VARCHAR(16) NOT NULL DEFAULT 'eq',  -- eq/in/between/like
+  values     JSONB NOT NULL,                     -- ["VIP3","VIP4"]
+  display    VARCHAR(256),
+  status     VARCHAR(16) NOT NULL DEFAULT 'draft'
+);
+
+-- 術語關係
+CREATE TABLE term_relation (
+  from_term_id BIGINT REFERENCES term(id),
+  to_term_id   BIGINT REFERENCES term(id),
+  rel_type     VARCHAR(16),            -- is_a/part_of/related/antonym/replaced_by
+  PRIMARY KEY (from_term_id, to_term_id, rel_type)
+);
+```
+
+### 檢索與運營輔助表
+
+```sql
+-- 檢索文檔（每個術語、每條別名綁定各一行，多向量表示）
+CREATE TABLE search_doc (
+  id          BIGSERIAL PRIMARY KEY,
+  term_id     BIGINT NOT NULL REFERENCES term(id),
+  doc_kind    VARCHAR(16) NOT NULL,   -- term_name/alias/definition
+  ref_id      BIGINT,                 -- alias_binding.id 等
+  domain_id   BIGINT, subject_path LTREE,
+  content     TEXT NOT NULL,
+  tsv         TSVECTOR,               -- jieba 分詞後以 simple 配置寫入
+  embedding   VECTOR(1024),           -- bge-m3
+  status      VARCHAR(16)
+);
+CREATE INDEX ON search_doc USING GIN (tsv);
+CREATE INDEX ON search_doc USING HNSW (embedding vector_cosine_ops);
+CREATE INDEX ON search_doc USING GIN (content gin_trgm_ops);
+
+CREATE TABLE alias_suggestion (...);  -- 待審核的新別名（來源：MCP / 反饋 / 挖掘）
+CREATE TABLE query_log (...);         -- query、域、命中、得分、是否被採納、耗時
+CREATE TABLE feedback (...);          -- 用戶對結果的確認 / 糾正
+CREATE TABLE outbox (...);            -- 索引同步事件
+CREATE TABLE audit_log (...);         -- 所有寫操作審計
+```
+
+## 4. 術語生命週期
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft: 新建 / 導入 / 建議被採納
+    draft --> in_review: 提交審核
+    in_review --> draft: 駁回
+    in_review --> published: 域負責人審批
+    published --> in_review: 修改（生成新版本）
+    published --> deprecated: 廢棄（可指定 replaced_by）
+    deprecated --> [*]
+```
+
+- 修改已發布術語時保留舊版本快照（`term_version` 表），檢索始終讀當前 published 版本。
+- 廢棄術語的別名自動轉綁到 `replaced_by` 術語（審核後生效）。
+
+## 5. 業務域 / 主題域的設計要點
+
+1. **主題域可選**：術語必須屬於某業務域，`subject_id` 可空——業務剛接入時往往說不清主題劃分，不應成為入庫門檻。
+2. **動態新增**：主題域增刪是普通 CRUD，無需改代碼或重建索引；`search_doc.subject_path` 冗餘存 `ltree` 路徑，主題域移動時由 outbox 異步刷新。
+3. **檢索過濾支持子樹**：`subject=ecommerce.trade` 會匹配其下所有子主題（`subject_path <@ 'ecommerce.trade'`）。
+4. **跨域共享術語**：通用術語（如「同比」「環比」）放在名為 `common` 的公共業務域，所有域檢索時默認並入、權重略低。
+5. **權限**：按業務域授權（讀 / 寫 / 審核），與企業 IAM 對接；MCP 調用透傳身份，只能看到有權限的域。

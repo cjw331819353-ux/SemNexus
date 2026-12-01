@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "semnexus": {
+      "command": "uvx",
+      "args": ["--from", "semnexus-mcp", "semnexus-mcp"],
+      "env": {
+        "SEMNEXUS_BASE_URL": "${SEMNEXUS_BASE_URL}",
+        "SEMNEXUS_API_KEY": "${SEMNEXUS_API_KEY}",
+        "SEMNEXUS_DEFAULT_DOMAIN": "${SEMNEXUS_DEFAULT_DOMAIN}"
+      }
+    }
+  }
+}

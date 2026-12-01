@@ -1,0 +1,125 @@
+# 06 · 項目目錄結構
+
+採用 **uv workspace monorepo**，頂層按交付形態劃分為 `service/`、`mcp/`、`skills/` 三大塊，另有共享客戶端 `sdk/` 與管理端 `web/`。
+
+> 下圖為**當前骨架的實際結構**；標 `(P1)` 的是規劃中、尚未創建的模塊。
+
+```
+SemNexus/
+├── docs/                              # 設計文檔（本目錄）
+│
+├── service/                           # ① 核心服務：全部業務邏輯（包名 semnexus-service）
+│   ├── pyproject.toml                 #   命令：semnexus-api / semnexus-worker
+│   ├── alembic.ini
+│   ├── migrations/versions/0001_initial.py   # 全部表、pgvector HNSW、GIN 索引
+│   ├── semnexus/
+│   │   ├── main.py                    #   FastAPI 入口、Problem Details 錯誤處理
+│   │   ├── config.py                  #   pydantic-settings（SEMNEXUS_* 環境變量）
+│   │   ├── api/                       #   接口層：參數校驗、鑑權、提交事務
+│   │   │   ├── deps.py                #     API Key → Principal、DB 會話、詞典注入、commit+同步索引
+│   │   │   └── v1/
+│   │   │       ├── domains.py         #     業務域 / 主題域（樹、移動、刪除校驗）
+│   │   │       ├── terms.py           #     術語 CRUD、submit/approve/reject/deprecate、別名
+│   │   │       ├── bindings.py        #     數據集、字段綁定、值映射、/bindings/lookup
+│   │   │       ├── semantic.py        #     /search /normalize /resolve /feedback /suggestions
+│   │   │       ├── admin.py           #     /admin/reindex
+│   │   │       └── io.py              #     (P1) Excel/CSV 導入導出
+│   │   ├── schemas/                   #   Pydantic 請求 / 響應模型（OpenAPI 來源）
+│   │   ├── domain/                    #   純領域規則（無 IO）
+│   │   │   ├── enums.py               #     術語類型、狀態、角色
+│   │   │   ├── errors.py              #     NotFound / Conflict / Forbidden …
+│   │   │   └── lifecycle.py           #     術語狀態機
+│   │   ├── app/                       #   應用服務（用例編排）
+│   │   │   ├── common.py              #     Principal、審計、outbox 入隊
+│   │   │   ├── domain_service.py
+│   │   │   ├── term_service.py        #     術語 + 別名
+│   │   │   ├── binding_service.py     #     數據集 + 綁定
+│   │   │   ├── lexicon_service.py     #     詞典加載 / 按版本熱更新
+│   │   │   ├── index_service.py       #     outbox → search_doc（分詞 + 向量）
+│   │   │   ├── search_service.py      #     檢索、resolve、查詢日誌
+│   │   │   ├── normalize_service.py   #     歸一化 + 綁定展開
+│   │   │   └── feedback_service.py    #     反饋、別名建議與審核
+│   │   ├── retrieval/                 #   混合檢索
+│   │   │   ├── base.py                #     Retriever 協議、PreparedQuery、FusedHit
+│   │   │   ├── dict_retriever.py      #     詞典：整句 → 拼音 → 句內最長匹配
+│   │   │   ├── pg.py                  #     BM25（tsvector）+ 向量（pgvector）
+│   │   │   ├── fusion.py              #     加權 RRF + 域加權
+│   │   │   └── hybrid.py              #     編排 + Reranker 接口（P1 接 bge-reranker）
+│   │   ├── normalize/                 #   歸一化（純邏輯，可單測）
+│   │   │   ├── rules.py               #     時間表達式（P1 外置 YAML、財年配置）
+│   │   │   ├── disambiguate.py        #     候選打分與決策
+│   │   │   └── pipeline.py            #     規則 → 詞典 → 拼音 → 混合召回 → 消歧
+│   │   ├── nlp/                       #   基礎 NLP
+│   │   │   ├── text.py                #     繁簡 / 全半角 / 小寫（等長）、拼音
+│   │   │   ├── lexicon.py             #     內存詞典（Trie 最長匹配 + 拼音索引）
+│   │   │   ├── tokenizer.py           #     jieba + 術語詞典
+│   │   │   └── embedding.py           #     hash（開發）/ OpenAI 兼容接口（bge-m3）
+│   │   ├── infra/
+│   │   │   ├── db.py                  #     引擎與會話
+│   │   │   └── orm.py                 #     ORM 映射
+│   │   └── workers/
+│   │       ├── indexer.py             #     outbox 消費（--once / --reindex-all）
+│   │       ├── mining.py              #     (P1) 未命中詞挖掘
+│   │       └── catalog_sync.py        #     (P1) 數據目錄同步
+│   └── tests/
+│       ├── conftest.py                #   內存演示詞典
+│       ├── unit/                      #   文本、規則、融合、管線、狀態機
+│       ├── integration/               #   真實 PG 端到端（make test-integration）
+│       └── eval/                      #   (P0-W5) 標註集與評測腳本
+│
+├── mcp/                               # ② MCP Server（厚）：工具 + 用法的唯一事實來源（包名 semnexus-mcp，mcp SDK v2）
+│   ├── semnexus_mcp/
+│   │   ├── server.py                  #   MCPServer 實例、instructions、stdio / streamable-http
+│   │   ├── guides.py                  #   用法指南：overview / normalize / sql / lookup / curation / parameters
+│   │   ├── tools.py                   #   10 個工具（含入口 get_usage_guide、extract_glossary_candidates）
+│   │   ├── resources.py               #   semnexus://guide/{topic}、domains、terms/{id}
+│   │   ├── prompts.py                 #   5 個工作流模板（由 guides 生成）
+│   │   ├── calls.py                   #   調用 service、錯誤 → 帶處理建議的 ToolError
+│   │   ├── shaping.py                 #   返回值裁剪，控制 token
+│   │   └── config.py                  #   環境變量、SDK 客戶端
+│   └── tests/
+│       ├── test_server.py             #   MockTransport 契約測試：工具、參數描述、錯誤提示
+│       └── test_guides.py             #   指南 ↔ 工具一致性、Skill 保持「薄」
+│
+├── sdk/semnexus_client/               # 共享 Python 客戶端（mcp 與 seed 腳本共用）
+│
+├── skills/                            # ③ Skill（薄）：只有一個入口
+│   └── semnexus/SKILL.md              #   觸發場景 + 「先調 get_usage_guide」+ MCP 不可用時的兜底
+│
+├── plugin/                            # 插件清單 + .mcp.json；make plugin 組裝到 dist/
+├── web/                               # (P1) 管理端：React + Ant Design
+├── deploy/
+│   ├── docker-compose.yml             #   postgres(pgvector) / service / worker / mcp(profile)
+│   ├── docker/python.Dockerfile       #   一個鏡像承載三種進程
+│   └── postgres/init.sql
+├── scripts/seed_demo.py               # 演示數據（冪等）
+├── pyproject.toml                     # uv workspace、ruff、pytest、import-linter 契約
+├── uv.lock
+├── Makefile
+└── README.md
+```
+
+## 依賴方向（強約束）
+
+```mermaid
+flowchart LR
+    skills -->|只指向 get_usage_guide| mcp
+    mcp --> sdk
+    sdk -->|HTTP| service
+    web -->|HTTP| service
+```
+
+- `service` 不依賴任何其他包；
+- `mcp` 只依賴 `sdk`，**禁止** import `semnexus`（service）——用 import-linter 在 CI 中檢查；
+- `service` 內部分層：`api → app → retrieval | normalize → nlp → domain`，下層不得引用上層（import-linter 已配置，`make lint` 檢查）。
+
+## 模塊職責速查
+
+| 目錄 | 放什麼 | 不放什麼 |
+|------|-------|---------|
+| `service/semnexus/api` | 路由、鑑權依賴、DTO 轉換 | 業務規則、SQL |
+| `service/semnexus/app` | 用例、事務、調用多個組件 | HTTP 細節 |
+| `service/semnexus/domain` | 實體、狀態機、校驗規則 | 數據庫、網絡 |
+| `service/semnexus/retrieval` · `normalize` | 算法實現 | 權限判斷 |
+| `mcp/` | 工具、參數 schema 與描述、用法指南、錯誤處理建議、多次調用的編排、返回裁剪 | 歸一化 / 消歧 / 打分等業務判斷 |
+| `skills/` | 觸發場景、指向 `get_usage_guide` 的入口說明 | 工具參數、工作流、腳本、密鑰、地址 |

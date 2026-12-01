@@ -1,0 +1,166 @@
+# 05 · 對外接口：Service · MCP · Skills
+
+採用**薄 Skill + 厚 MCP**：
+
+```
+Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼問題用它、先調 get_usage_guide」
+   └─ MCP（厚）  用法的唯一事實來源：工作流、參數約定、結果處理規則、錯誤處理建議、工具描述
+        └─ Service  全部業務邏輯、權限、審計（REST）
+```
+
+- **怎麼調、怎麼用、怎麼傳參全部定義在 MCP**（`mcp/semnexus_mcp/guides.py` + 工具描述），Skill 不重複任何參數或流程，兩邊不會不一致。
+- **業務規則仍只在 Service**：MCP 可以編排多次調用、裁剪返回、給出處理建議，但不做歸一化 / 消歧 / 打分等業務判斷。
+- 非 Agent 的系統（BI、NL2SQL 引擎、搜索框）直接調 REST API。
+
+---
+
+## 1. Service · REST API（`/api/v1`）
+
+### 1.1 管理類
+
+| 資源 | 方法 | 路徑 | 說明 |
+|------|------|------|------|
+| 業務域 | GET/POST | `/domains` | 列表 / 新建 |
+| | GET/PATCH/DELETE | `/domains/{code}` | |
+| 主題域 | GET | `/domains/{code}/subjects?tree=true` | 返回樹 |
+| | POST | `/domains/{code}/subjects` | 新增（`parent_code` 可選） |
+| | PATCH/DELETE | `/subjects/{id}` | 改名、移動、停用 |
+| 術語 | GET/POST | `/terms` | 支持按域、主題、類型、狀態分頁過濾 |
+| | GET/PATCH | `/terms/{id}` | 修改生成新版本 |
+| | POST | `/terms/{id}:submit` / `:approve` / `:reject` / `:deprecate` | 生命週期 |
+| 別名 | GET/POST | `/terms/{id}/aliases` | 含作用域、類型、權重 |
+| | DELETE | `/alias-bindings/{id}` | |
+| 綁定 | GET/POST | `/terms/{id}/field-bindings`、`/terms/{id}/value-mappings` | |
+| 數據集 | GET/POST | `/datasets`、`/datasets/{id}/fields` | 支持從數據目錄同步 |
+| 導入導出 | POST | `/import`（Excel/CSV）、GET `/export` | |
+| 建議審核 | GET | `/suggestions?status=pending` | |
+| | POST | `/suggestions/{id}:accept` / `:reject` | |
+
+### 1.2 服務類（對外核心）
+
+| 方法 | 路徑 | 說明 |
+|------|------|------|
+| POST | `/search` | 混合檢索術語（見 04） |
+| POST | `/normalize` | 文本語義歸一化（見 03） |
+| POST | `/resolve` | 批量：給定詞列表，逐個返回最佳術語 + 綁定（適合 NL2SQL 已分好詞的場景） |
+| GET | `/terms/{id}/context` | 術語完整上下文：定義、別名、綁定、上下位、示例 |
+| POST | `/feedback` | 確認 / 糾正某次結果（帶 `query_id`） |
+| POST | `/suggestions` | 提交新別名建議（進入待審） |
+
+### 1.3 橫切
+
+- 認證：`Authorization: Bearer <api_key | oauth_token>`；權限粒度 = 業務域 × {read, write, review}。
+- 每個服務類響應帶 `query_id`，用於反饋關聯與排障。
+- 錯誤格式統一 RFC 9457 Problem Details。
+- OpenAPI 自動生成，`mcp/` 與 SDK 基於它生成客戶端類型。
+
+---
+
+## 2. MCP Server（`mcp/`）—— 厚
+
+基於官方 `mcp` Python SDK（v2，MCPServer），支持兩種傳輸：
+- **stdio**：分發給個人 Agent（Claude Code / Claude Desktop 等），本地進程通過 HTTPS 調 service；
+- **Streamable HTTP**：作為遠程 MCP 服務部署，供平台級 Agent 接入。
+
+### 2.1 用法指南：唯一事實來源
+
+`guides.py` 維護全部用法知識，按主題組織：
+
+| topic | 內容 |
+|-------|------|
+| `overview` | SemNexus 是什麼、5 條必須遵守的規則、工具地圖、主題索引 |
+| `normalize` | 業務問題歸一化流程、按 status 處理結果、返回結構、示例 |
+| `sql` | 寫 SQL 的口徑約束、值映射 → WHERE 的轉換表、環比同比、SQL 約定 |
+| `lookup` | 解釋術語的檢索方法與回答格式 |
+| `curation` | 詞庫整理流程、導入 CSV 模板 |
+| `parameters` | 所有參數的取值與來源、置信度 / 得分含義、錯誤碼處理 |
+
+同一份內容通過四個渠道暴露，適配不同能力的客戶端：
+
+| 渠道 | 用途 |
+|------|------|
+| server `instructions` | 初始化時下發的摘要：核心規則 + 「先調 `get_usage_guide`」 |
+| 工具 `get_usage_guide(topic)` | **主入口**。所有客戶端都支持工具，Skill 只指向它 |
+| 資源 `semnexus://guide/{topic}` | 支持 resources 的客戶端可預加載 |
+| prompts | 把工作流包裝成任務模板（見 2.4） |
+
+### 2.2 Tools
+
+每個工具描述統一寫「用途 / 何時調用 / 返回 / 下一步 / 對應指南」，每個參數都有 description（測試強制）。
+
+| Tool | 讀/寫 | 說明 |
+|------|------|------|
+| `get_usage_guide` | 讀（本地） | 用法指南入口，不訪問 service |
+| `list_domains` | 讀 | 業務域 + 主題域樹 |
+| `normalize_text` | 讀 | 黑話 → 標準術語 + 字段 / 值映射 + 時間範圍 + 待確認項 |
+| `search_terms` | 讀 | 混合檢索 |
+| `resolve_terms` | 讀 | 批量詞語解析 |
+| `get_term` | 讀 | 術語完整上下文 |
+| `get_field_mapping` | 讀 | 寫 SQL 用的綁定 |
+| `extract_glossary_candidates` | 讀 | 長文本挖掘未登記黑話，並給出最相近的已有術語（編排多次 normalize + search） |
+| `submit_feedback` | 寫（低風險） | 用戶確認 / 糾正 |
+| `suggest_alias` | 寫（進審核） | 只產生待審建議，不直接生效 |
+
+管理類寫操作（建術語、改綁定、審批）**不暴露**給 MCP。
+
+**錯誤處理也在 MCP 定義**：service 錯誤轉成 `ToolError`，並附上給模型的處理建議（如 404 → 「先調 `list_domains` 取正確 code」，連接失敗 → 「告知用戶，不要憑常識回答」）。
+
+### 2.3 Resources
+
+| URI | 內容 |
+|-----|------|
+| `semnexus://guide/{topic}` | 用法指南（Markdown） |
+| `semnexus://domains` | 業務域 / 主題域樹 |
+| `semnexus://terms/{id}` | 單術語詳情 |
+
+### 2.4 Prompts
+
+| Prompt | 參數 | 內容 |
+|--------|------|------|
+| `answer_business_question` | question, domain | 問題 + `normalize` 指南 |
+| `write_sql` | question, domain, dataset | 問題 + `normalize` + `sql` 指南 |
+| `explain_term` | term, domain | `lookup` 指南 |
+| `curate_glossary` | source_description, domain | `curation` 指南 |
+| `clarify_ambiguity` | entity_text, candidates | 歧義澄清話術 |
+
+### 2.5 配置示例
+
+```json
+{
+  "mcpServers": {
+    "semnexus": {
+      "command": "uvx",
+      "args": ["--from", "semnexus-mcp", "semnexus-mcp"],
+      "env": {
+        "SEMNEXUS_BASE_URL": "https://semnexus.internal/api/v1",
+        "SEMNEXUS_API_KEY": "${SEMNEXUS_API_KEY}",
+        "SEMNEXUS_DEFAULT_DOMAIN": "ecommerce"
+      }
+    }
+  }
+}
+```
+
+---
+
+## 3. Skills（`skills/`）—— 薄
+
+只有一個入口 Skill：`skills/semnexus/SKILL.md`。它只負責三件事：
+
+1. **觸發**：`description` 寫清楚什麼場景該想到 SemNexus（業務黑話、術語口徑、按業務問題查數 / 寫 SQL、整理詞庫）；
+2. **指路**：說明能力由 `semnexus` MCP 提供，第一步調用 `get_usage_guide`，之後以 MCP 指南和工具描述為準；
+3. **兜底**：MCP 不可用時告訴用戶先接入，不要憑常識解釋內部術語。
+
+Skill **不包含**：工具參數、工作流步驟、SQL 約定、腳本、參考資料。`mcp/tests/test_guides.py` 用測試鎖定這一點：
+
+- `skills/` 下只能有 `semnexus/SKILL.md` 一個文件；
+- SKILL.md 中引用的工具只能是 `get_usage_guide`；
+- SKILL.md 不超過 30 行；
+- 指南中出現的每個 `tool(...)` 都必須是真實註冊的工具，所有工具都必須出現在總覽工具地圖中。
+
+**改用法 = 改 `guides.py` 或工具描述，發布新版 MCP 即可，Skill 不需要跟著改。**
+
+### 3.1 分發
+
+- 作為 Claude Code / Agent SDK 插件（plugin）打包：`skills/` + MCP 配置一起分發，用戶安裝一次即同時獲得工具與用法；
+- Skill 不含地址與版本信息，服務地址、API Key、默認業務域都在 MCP 配置的環境變量中。

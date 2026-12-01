@@ -1,0 +1,3 @@
+-- 容器首次啟動時執行；擴展也會在 Alembic 遷移中 IF NOT EXISTS 創建
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
