@@ -193,6 +193,20 @@ func (s *Server) Handler() http.Handler {
 			r.Patch("/entity-relations/{id}", s.updateEntityRelation)
 			r.Delete("/entity-relations/{id}", s.deleteEntityRelation)
 			r.Get("/entities/{ref}/model", s.entityModel)
+
+			// 版本與發布（M5.2）：待審修訂、版本快照、依賴追溯、語義模型發布
+			r.Get("/terms/{ref}/revision", s.getRevision)
+			r.Delete("/terms/{ref}/revision", s.discardRevision)
+			r.Get("/terms/{ref}/versions", s.listVersions)
+			r.Get("/terms/{ref}/versions/{version}", s.getVersion)
+			r.Get("/terms/{ref}/versions/{version}/diff", s.diffVersions)
+			r.Get("/terms/{ref}/lineage", s.lineage)
+			r.Get("/domains/{code}/releases", s.listReleases)
+			r.Post("/domains/{code}/releases", s.createRelease)
+			r.Get("/domains/{code}/releases/{tag}", s.getRelease)
+			r.Post("/domains/{code}/releases/{tag}", s.releaseAction) // {tag}:retire
+			r.Get("/domains/{code}/releases/{tag}/diff", s.diffReleases)
+			r.Get("/domains/{code}/releases/{tag}/manifest", s.releaseManifest)
 		})
 	})
 	return r

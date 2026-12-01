@@ -26,7 +26,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | | POST | `/domains/{code}/subjects` | 新增（`parent_code` 可選） |
 | | PATCH/DELETE | `/subjects/{id}` | 改名、移動、停用 |
 | 術語 | GET/POST | `/terms` | 支持按域、主題、類型、狀態分頁過濾 |
-| | GET/PATCH | `/terms/{id}` | 修改生成新版本；請求與響應可帶 `spec`（結構化定義，見 [11](11-semantic-metamodel.md)） |
+| | GET/PATCH | `/terms/{id}` | 請求與響應可帶 `spec`（結構化定義，見 [11](11-semantic-metamodel.md)）；已發布術語的修改存為待審修訂；`?release=domain@tag` 讀發布快照 |
 | | POST | `/terms/{id}:submit` / `:approve` / `:reject` / `:deprecate` | 生命週期；提交與審批時強制運行元模型校驗 |
 | | POST | `/terms/{id}:validate` | 只運行元模型完整性校驗，返回 `{valid, issues[], modeled}` |
 | 語義關係 | GET/POST | `/terms/{id}/relations` | `is_a` / `part_of` / `related` / `antonym` / `value_of`；`replaced_by` 由廢棄動作寫入 |
@@ -34,6 +34,12 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | 實體關係 | GET/POST | `/entity-relations?entity=` | 基數 + 關聯鍵；`entity` 為術語 id 或 `domain:code` |
 | | PATCH/DELETE | `/entity-relations/{id}` | 兩端實體不可改 |
 | 實體模型 | GET | `/entities/{ref}/model` | 實體 + 屬性 + 關係 + 以它為主體的指標與規則 |
+| 待審修訂 | GET/DELETE | `/terms/{id}/revision` | 已發布術語的修改先存為修訂：差異、預覽、丟棄 |
+| 版本 | GET | `/terms/{id}/versions`、`/versions/{v}`、`/versions/{v}/diff?to=` | 每次審批的快照與差異 |
+| 依賴追溯 | GET | `/terms/{id}/lineage?direction=&depth=` | 上游 / 下游依賴圖 |
+| 語義模型發布 | GET/POST | `/domains/{code}/releases` | 凍結業務域全部已發布術語（reviewer） |
+| | GET | `/domains/{code}/releases/{tag}`、`/diff?from=`、`/manifest?format=` | 詳情、發布差異、清單導出 |
+| | POST | `/domains/{code}/releases/{tag}:retire` | 停用 |
 | 別名 | GET/POST | `/terms/{id}/aliases` | 含作用域、類型、權重 |
 | | DELETE | `/alias-bindings/{id}` | |
 | 綁定 | GET/POST | `/terms/{id}/field-bindings`、`/terms/{id}/value-mappings` | |

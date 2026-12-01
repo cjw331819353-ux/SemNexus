@@ -7,9 +7,11 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"gopkg.in/yaml.v3"
 
 	"github.com/cjw331819353-ux/SemNexus/internal/app"
 	"github.com/cjw331819353-ux/SemNexus/internal/domain"
@@ -202,4 +204,202 @@ func (s *Server) entityModel(w http.ResponseWriter, r *http.Request) {
 	ref := chi.URLParam(r, "ref")
 	out, err := tx(s, r, func(t pgx.Tx) (*app.EntityModelOut, error) { return s.svc.EntityModel(r.Context(), t, ref) })
 	respond(w, r, http.StatusOK, out, err)
+}
+
+// ---------------- 版本與發布（M5.2） ----------------
+
+// getRevision GET /terms/{id}/revision：待審修訂、差異與預覽
+func (s *Server) getRevision(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := termRef(w, r, false)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	out, err := tx(s, r, func(t pgx.Tx) (*app.RevisionOut, error) { return s.svc.GetRevision(r.Context(), t, p, id) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// discardRevision DELETE /terms/{id}/revision（writer）
+func (s *Server) discardRevision(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := termRef(w, r, false)
+	if !ok {
+		return
+	}
+	p, ok := requireRole(w, r, "writer")
+	if !ok {
+		return
+	}
+	_, err := tx(s, r, func(t pgx.Tx) (struct{}, error) { return struct{}{}, s.svc.DiscardRevision(r.Context(), t, p, id) })
+	respondNoContent(w, r, err)
+}
+
+// listVersions GET /terms/{id}/versions
+func (s *Server) listVersions(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := termRef(w, r, false)
+	if !ok {
+		return
+	}
+	out, err := tx(s, r, func(t pgx.Tx) ([]app.VersionBrief, error) { return s.svc.ListVersions(r.Context(), t, id) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// versionParam 解析路徑中的版本號。
+func versionParam(w http.ResponseWriter, r *http.Request) (int, bool) {
+	v, ok := pathID(w, r, "version")
+	return int(v), ok
+}
+
+// getVersion GET /terms/{id}/versions/{version}
+func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := termRef(w, r, false)
+	if !ok {
+		return
+	}
+	v, ok := versionParam(w, r)
+	if !ok {
+		return
+	}
+	out, err := tx(s, r, func(t pgx.Tx) (*app.VersionOut, error) { return s.svc.GetVersion(r.Context(), t, id, v) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// diffVersions GET /terms/{id}/versions/{version}/diff?to=（缺省為最新版本）
+func (s *Server) diffVersions(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := termRef(w, r, false)
+	if !ok {
+		return
+	}
+	v, ok := versionParam(w, r)
+	if !ok {
+		return
+	}
+	to, err := queryInt(r, "to", 0, 1, 1<<31-1)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out, err := tx(s, r, func(t pgx.Tx) (*app.VersionDiffOut, error) { return s.svc.DiffVersions(r.Context(), t, id, v, to) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// lineage GET /terms/{id}/lineage?direction=up|down|both&depth=1..10
+func (s *Server) lineage(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := termRef(w, r, false)
+	if !ok {
+		return
+	}
+	direction, err := queryEnum(r, "direction", []string{"up", "down", "both"})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if direction == "" {
+		direction = "both"
+	}
+	depth, err := queryInt(r, "depth", 3, 1, 10)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out, err := tx(s, r, func(t pgx.Tx) (*app.LineageOut, error) { return s.svc.Lineage(r.Context(), t, id, direction, depth) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// listReleases GET /domains/{code}/releases
+func (s *Server) listReleases(w http.ResponseWriter, r *http.Request) {
+	code := chi.URLParam(r, "code")
+	out, err := tx(s, r, func(t pgx.Tx) ([]*app.ReleaseOut, error) { return s.svc.ListReleases(r.Context(), t, code) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// createRelease POST /domains/{code}/releases（reviewer）：{tag, notes}
+func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireRole(w, r, "reviewer")
+	if !ok {
+		return
+	}
+	b, err := readBody(r, false)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	tag := b.pattern("tag", true, app.ReleaseTagPattern)
+	notes := b.str("notes", false, true, 0, 2000)
+	if err := b.err(); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	code := chi.URLParam(r, "code")
+	out, err := tx(s, r, func(t pgx.Tx) (*app.ReleaseDetailOut, error) {
+		return s.svc.CreateRelease(r.Context(), t, p, code, *tag, notes)
+	})
+	respond(w, r, http.StatusCreated, out, err)
+}
+
+// getRelease GET /domains/{code}/releases/{tag}
+func (s *Server) getRelease(w http.ResponseWriter, r *http.Request) {
+	code, tag := chi.URLParam(r, "code"), chi.URLParam(r, "tag")
+	out, err := tx(s, r, func(t pgx.Tx) (*app.ReleaseDetailOut, error) { return s.svc.GetRelease(r.Context(), t, code, tag) })
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// releaseAction POST /domains/{code}/releases/{tag}:retire（reviewer）
+func (s *Server) releaseAction(w http.ResponseWriter, r *http.Request) {
+	tag, action, _ := strings.Cut(chi.URLParam(r, "tag"), ":")
+	if action != "retire" {
+		writeProblem(w, r, http.StatusNotFound, "Not Found", "接口不存在")
+		return
+	}
+	p, ok := requireRole(w, r, "reviewer")
+	if !ok {
+		return
+	}
+	code := chi.URLParam(r, "code")
+	out, err := tx(s, r, func(t pgx.Tx) (*app.ReleaseDetailOut, error) {
+		return s.svc.RetireRelease(r.Context(), t, p, code, tag)
+	})
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// diffReleases GET /domains/{code}/releases/{tag}/diff?from=<tag>（缺省為上一次發布）
+func (s *Server) diffReleases(w http.ResponseWriter, r *http.Request) {
+	code, tag, from := chi.URLParam(r, "code"), chi.URLParam(r, "tag"), r.URL.Query().Get("from")
+	out, err := tx(s, r, func(t pgx.Tx) (*app.ReleaseDiffOut, error) {
+		return s.svc.DiffReleases(r.Context(), t, code, tag, from)
+	})
+	respond(w, r, http.StatusOK, out, err)
+}
+
+// releaseManifest GET /domains/{code}/releases/{tag}/manifest?format=yaml|json（缺省 yaml）
+func (s *Server) releaseManifest(w http.ResponseWriter, r *http.Request) {
+	format, err := queryEnum(r, "format", []string{"yaml", "json"})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	code, tag := chi.URLParam(r, "code"), chi.URLParam(r, "tag")
+	out, err := tx(s, r, func(t pgx.Tx) (*app.ManifestOut, error) { return s.svc.Manifest(r.Context(), t, code, tag) })
+	if err != nil || format == "json" {
+		respond(w, r, http.StatusOK, out, err)
+		return
+	}
+	// YAML：先轉成通用結構（保留 JSON 字段名與嵌套快照），再編碼
+	raw, err := json.Marshal(out)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var generic any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	body, err := yaml.Marshal(generic)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+code+"@"+tag+`.yaml"`)
+	_, _ = w.Write(body)
 }

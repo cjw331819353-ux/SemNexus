@@ -98,6 +98,12 @@ func (s *Server) getTerm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// ?release=domain@tag：返回該發布中凍結的快照（M5.2）
+	if ref := r.URL.Query().Get("release"); ref != "" {
+		out, err := tx(s, r, func(t pgx.Tx) (map[string]any, error) { return s.svc.TermInRelease(r.Context(), t, id, ref) })
+		respond(w, r, http.StatusOK, out, err)
+		return
+	}
 	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.TermWithSpec(r.Context(), t, id) })
 	respond(w, r, http.StatusOK, out, err)
 }
@@ -129,11 +135,12 @@ func (s *Server) updateTerm(w http.ResponseWriter, r *http.Request) {
 		SetExtra: b.has("extra"), Extra: b.object("extra", false),
 		SetSpec: b.has("spec"), Spec: b.object("spec", true),
 	}
+	note := b.str("change_note", false, true, 0, 2000) // 已發布術語的修訂說明
 	if err := b.err(); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.UpdateTerm(r.Context(), t, p, id, in) })
+	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.UpdateTerm(r.Context(), t, p, id, in, note) })
 	respond(w, r, http.StatusOK, out, err)
 }
 

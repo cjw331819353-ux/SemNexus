@@ -1,6 +1,6 @@
 # 11 · 統一語義元模型層（M5 設計稿）
 
-> 狀態：**M5.1（結構與校驗）已完成**，M5.2 ~ M5.4 待實施；落地與設計稿的差異見第 11 節。
+> 狀態：**M5.1（結構與校驗）、M5.2（版本與發布）已完成**，M5.3 ~ M5.4 待實施；落地與設計稿的差異見第 11、12 節。
 > 上承「統一語義服務層 / 分析語義引擎」，下接「數據綁定與適配層」（[08](08-data-binding.md)）。
 > 已確定的三個決策：
 > 1. **以術語為統一語義對象，按類型掛詳情表**（不另起一套平行的對象表）；
@@ -332,4 +332,23 @@ metrics:
 | 實體關係 | 關係名遵循編碼格式，同一對實體下唯一；關聯鍵兩側必須分屬兩端實體且數據類型一致；兩端實體不可修改 |
 | 可達性 | 沿 `many_to_one` / `one_to_one`（及反向的 `one_to_many`）可到達的實體；原子指標的維度、派生指標的修飾規則、規則條件中的屬性都必須可達 |
 
-M5.2 起：草稿副本編輯與版本快照、lineage、廢棄保護、release；M5.3：檢索 / MCP 帶 spec、元模型清單導入、演示數據；M5.4：管理端。
+## 12. M5.2 落地說明
+
+已交付：遷移 `0006_versions_releases`（`term_revision`、`term_version`、`semantic_release`、`release_item`）、
+`internal/app/versions.go`（待審修訂、快照、版本差異、lineage、廢棄保護）、`internal/app/releases.go`（發布、差異、清單、按發布讀取）、
+`internal/domain/diff.go`（JSON 差異），以及契約測試 `tests/contract/test_versions.py`。
+
+| 項目 | 落地方式 |
+|------|---------|
+| 修改已發布術語 | `PATCH /terms/{id}` 不再直接生效，而是累積到該術語唯一的待審修訂（字段 + spec，後一次覆蓋前一次）；保存前在保存點裡試應用一次，結構錯誤立即返回。響應仍是當前發布版，附 `revision` 摘要；請求可帶 `change_note` |
+| 修訂審核 | 有修訂時 `:submit` / `:reject` / `:approve` 作用於修訂：submit 試應用並運行完整性校驗；approve 應用修改、版本 +1、校驗、要求依賴已發布、發布草稿別名、寫快照。修訂審核中不能再改（先駁回）。`GET /terms/{id}/revision` 返回差異與生效後的預覽，`DELETE` 丟棄 |
+| 修訂範圍 | 只包含術語字段與 spec；別名沿用自身的草稿 / 審核流程，字段綁定、值映射、語義關係仍即時生效（它們會進入下一次快照） |
+| 版本快照 | 每次審批寫 `term_version`：術語（含 spec）、已發布別名、字段綁定、值映射、出向語義關係；綁定去掉行 id。M5.2 之前發布的術語沒有歷史快照，首次被發布凍結時補記當前版本 |
+| 版本差異 | `GET /terms/{id}/versions/{v}/diff?to=` 按 JSON 路徑列出葉子級差異，版本號不計入；`to` 缺省為最新版本 |
+| lineage | `GET /terms/{id}/lineage?direction=up|down|both&depth=1..10`（缺省 both、3），基於 `term_dependency` |
+| 廢棄保護 | 不指定 `replaced_by` 時，仍被已發布術語依賴則 409 並列出下游；指定替代術語時允許廢棄，下游在校驗中得到「引用了已廢棄的術語」提示。廢棄時丟棄待審修訂 |
+| 發布 | `POST /domains/{code}/releases {tag, notes}`（reviewer）凍結該域全部已發布術語，並沿依賴圖把跨域依賴（已發布或已廢棄的）一併凍結；沒有已發布術語時 409；`{tag}:retire` 停用（仍可讀） |
+| 按發布讀取 | 本期支持 `GET /terms/{id}?release=domain@tag`（返回快照中的術語，附 `release`）和清單導出；`/search`、`/resolve`、`/normalize`、`/bindings/lookup` 與 MCP 的 `release` 參數移到 M5.3 |
+| 清單 | `GET /domains/{code}/releases/{tag}/manifest?format=yaml|json`（缺省 YAML 下載），內容為凍結的全部快照，每項附 `version` |
+
+M5.3：檢索 / 歸一化 / MCP 帶 spec 與 `release` 參數、元模型清單導入、演示數據；M5.4：管理端。

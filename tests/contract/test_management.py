@@ -236,12 +236,17 @@ def test_terms_lifecycle(api, ids):
     assert ok(api.reviewer.post(f"{V1}/terms/{t2['id']}:reject"))["status"] == "draft"
     _is_problem(api.reviewer.post(f"{V1}/terms/{MISSING}:submit"), 404)
 
-    # 已發布術語修改：版本 +1；subject 置空
+    # 已發布術語修改：先存為待審修訂，當前發布版不變；審批後生效、版本 +1（M5.2）
     upd = ok(
         api.writer.patch(f"{V1}/terms/{t1['id']}", json={"definition": "实收金额", "subject": None})
     )
-    assert (upd["version"], upd["definition"], upd["subject"]) == (2, "实收金额", None)
+    assert (upd["version"], upd["definition"], upd["subject"]) == (1, "已收款金额", f"{D}.s")
+    assert (upd["revision"]["status"], upd["revision"]["base_version"]) == ("draft", 1)
     _is_problem(api.writer.patch(f"{V1}/terms/{t1['id']}", json={"subject": "nope"}), 404)
+    ok(api.writer.post(f"{V1}/terms/{t1['id']}:submit"))
+    upd = ok(api.reviewer.post(f"{V1}/terms/{t1['id']}:approve"))
+    assert (upd["version"], upd["definition"], upd["subject"]) == (2, "实收金额", None)
+    assert upd["status"] == "published" and "revision" not in upd
 
     # 廢棄
     _is_problem(api.writer.post(f"{V1}/terms/{t1['id']}:deprecate"), 403)

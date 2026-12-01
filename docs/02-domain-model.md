@@ -210,7 +210,7 @@ stateDiagram-v2
     deprecated --> [*]
 ```
 
-- 修改已發布術語時保留舊版本快照（`term_version` 表），檢索始終讀當前 published 版本。
+- 修改已發布術語時，修改先存為待審修訂（`term_revision`），當前發布版繼續對外；修訂審批後才生效、版本 +1，並寫版本快照（`term_version`）。檢索始終讀當前 published 版本，詳見 [11](11-semantic-metamodel.md) 第 12 節。
 - 廢棄術語的別名自動轉綁到 `replaced_by` 術語（審核後生效）。
 
 ## 5. 業務域 / 主題域的設計要點

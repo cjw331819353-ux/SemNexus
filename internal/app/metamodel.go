@@ -1018,12 +1018,15 @@ func expandCondition(v any, m map[int64]*metaTerm) any {
 	return v
 }
 
-// TermWithSpec 讀取術語並附上結構化定義（GET /terms/{id} 等單個術語的輸出）。
+// TermWithSpec 讀取術語並附上結構化定義與待審修訂摘要（GET /terms/{id} 等單個術語的輸出）。
 func (s *Service) TermWithSpec(ctx context.Context, tx pgx.Tx, id int64) (*TermOut, error) {
 	t, err := s.GetTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
-	t.Spec, err = s.loadSpec(ctx, tx, t)
+	if t.Spec, err = s.loadSpec(ctx, tx, t); err != nil {
+		return nil, err
+	}
+	t.Revision, err = revisionBrief(ctx, tx, id)
 	return t, err
 }

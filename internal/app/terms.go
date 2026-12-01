@@ -29,7 +29,8 @@ type TermOut struct {
 	Version    int            `json:"version"`
 	ReplacedBy *int64         `json:"replaced_by"`
 	Extra      map[string]any `json:"extra"`
-	Spec       any            `json:"spec,omitempty"` // 結構化定義（元模型）；只在單個術語的接口中返回，未建模時省略
+	Spec       any            `json:"spec,omitempty"`     // 結構化定義（元模型）；只在單個術語的接口中返回，未建模時省略
+	Revision   *RevisionBrief `json:"revision,omitempty"` // 已發布術語的待審修訂摘要；沒有時省略
 	domainID   int64
 	subjectID  *int64
 }
@@ -231,8 +232,9 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	return s.TermWithSpec(ctx, tx, t.ID)
 }
 
-// UpdateTerm 局部更新術語；已廢棄不可改，已發布的修改升版本，並觸發重建索引。
-func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch) (*TermOut, error) {
+// UpdateTerm 局部更新術語：草稿 / 審核中的術語直接修改；已發布的術語修改存為待審修訂，
+// 審批後才生效並升版本（當前發布版在此期間繼續對外）；已廢棄不可改。note 是修訂說明，只用於已發布術語。
+func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch, note *string) (*TermOut, error) {
 	t, err := s.GetTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -240,12 +242,29 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	if t.Status == "deprecated" {
 		return nil, domain.Conflict("已廢棄術語不能修改")
 	}
+	if t.Status == "published" {
+		return s.reviseTerm(ctx, tx, actor, t, p, note)
+	}
+	if err := s.applyPatch(ctx, tx, actor, t, p); err != nil {
+		return nil, err
+	}
+	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
+		return nil, err
+	}
+	if err := audit(ctx, tx, actor, "update", "term", &t.ID, p); err != nil {
+		return nil, err
+	}
+	return s.TermWithSpec(ctx, tx, t.ID)
+}
+
+// applyPatch 把局部修改寫入術語行與結構化定義（不改狀態與版本）；t 會被就地修改。
+func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Principal, t *TermOut, p TermPatch) error {
 	if p.SetSubject {
 		t.subjectID = nil
 		if p.Subject != nil && *p.Subject != "" {
 			sub, err := s.ResolveSubject(ctx, tx, &DomainOut{ID: t.domainID, Code: t.Domain}, *p.Subject)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			t.subjectID = &sub.ID
 		}
@@ -258,15 +277,15 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	}
 	if p.SetTermType && *p.TermType != t.TermType {
 		if err := guardTypeChange(ctx, tx, t, *p.TermType); err != nil {
-			return nil, err
+			return err
 		}
 		t.TermType = *p.TermType
 		if t.TermType == "dimension" && !p.SetSpec {
 			// attribute → dimension 時沿用原定義，但 dimension 只能是 kind=dimension 的屬性
 			if a, err := loadAttrDef(ctx, tx, t.ID); err != nil {
-				return nil, err
+				return err
 			} else if a != nil && a.Kind != "dimension" {
-				return nil, domain.Invalid("term_type: 屬性種類是 %s，不能改為 dimension（請同時提交 spec 或改用 attribute）", a.Kind)
+				return domain.Invalid("term_type: 屬性種類是 %s，不能改為 dimension（請同時提交 spec 或改用 attribute）", a.Kind)
 			}
 		}
 	}
@@ -282,31 +301,21 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	if p.SetExtra {
 		t.Extra = p.Extra
 	}
-	if t.Status == "published" {
-		t.Version++ // TODO(P1)：已發布術語修改走「新版本 + 重新審核」
-	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE term SET subject_id = $2, name = $3, name_en = $4, term_type = $5, definition = $6, formula = $7,
-		        owner = $8, extra = $9, version = $10, updated_by = $11, updated_at = now() WHERE id = $1`,
+		        owner = $8, extra = $9, updated_by = $10, updated_at = now() WHERE id = $1`,
 		t.ID, t.subjectID, t.Name, t.NameEn, t.TermType, t.Definition, t.Formula, t.Owner, t.Extra,
-		t.Version, actor.Name); err != nil {
-		return nil, err
+		actor.Name); err != nil {
+		return err
 	}
 	if p.SetSpec {
-		if err := s.saveSpec(ctx, tx, t, p.Spec); err != nil {
-			return nil, err
-		}
+		return s.saveSpec(ctx, tx, t, p.Spec)
 	}
-	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
-		return nil, err
-	}
-	if err := audit(ctx, tx, actor, "update", "term", &t.ID, p); err != nil {
-		return nil, err
-	}
-	return s.TermWithSpec(ctx, tx, t.ID)
+	return nil
 }
 
-// Transition 執行生命週期動作。審批時一併發布草稿別名；廢棄時可指定替代術語。
+// Transition 執行生命週期動作。審批時一併發布草稿別名並寫版本快照；廢棄時可指定替代術語。
+// 已發布術語有待審修訂時，submit / reject / approve 作用於修訂（見 reviewRevision）。
 func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, action string, replacedBy *int64) (*TermOut, error) {
 	t, err := s.GetTerm(ctx, tx, id)
 	if err != nil {
@@ -314,6 +323,13 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	}
 	if err := actor.Require(domain.RequiredRole(action)); err != nil {
 		return nil, err
+	}
+	rev, err := loadRevision(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if t.Status == "published" && rev != nil && action != "deprecate" {
+		return s.reviewRevision(ctx, tx, actor, t, rev, action)
 	}
 	next, err := domain.NextStatus(t.Status, action)
 	if err != nil {
@@ -326,31 +342,18 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 		}
 	}
 	if action == "approve" {
-		pending, err := unpublishedDeps(ctx, tx, t.ID)
-		if err != nil {
+		if err := requireDepsPublished(ctx, tx, t.ID); err != nil {
 			return nil, err
 		}
-		if len(pending) > 0 {
-			return nil, domain.Conflict("依賴的術語尚未發布：%s", strings.Join(pending, ", "))
-		}
-	}
-	if action == "approve" {
-		if _, err := tx.Exec(ctx,
-			`UPDATE alias_binding SET status = 'published', updated_at = now() WHERE term_id = $1 AND status = 'draft'`,
-			t.ID); err != nil {
+		if err := publishDraftAliases(ctx, tx, t.ID); err != nil {
 			return nil, err
 		}
 	}
-	var payload any
-	if action == "deprecate" && replacedBy != nil {
-		if *replacedBy == t.ID {
-			return nil, domain.Invalid("replaced_by 不能指向自己")
-		}
-		if _, err := s.GetTerm(ctx, tx, *replacedBy); err != nil {
+	payload := map[string]any{}
+	if action == "deprecate" {
+		if err := s.prepareDeprecate(ctx, tx, t, replacedBy, rev, payload); err != nil {
 			return nil, err
 		}
-		t.ReplacedBy = replacedBy
-		payload = map[string]any{"replaced_by": *replacedBy}
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE term SET status = $2, replaced_by = $3, updated_by = $4, updated_at = now() WHERE id = $1`,
@@ -363,13 +366,71 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 			return nil, err
 		}
 	}
+	if action == "approve" {
+		if err := s.recordVersion(ctx, tx, t.ID, nil, actor.Name); err != nil {
+			return nil, err
+		}
+	}
 	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
 		return nil, err
 	}
-	if err := audit(ctx, tx, actor, action, "term", &t.ID, payload); err != nil {
+	var auditPayload any
+	if len(payload) > 0 {
+		auditPayload = payload
+	}
+	if err := audit(ctx, tx, actor, action, "term", &t.ID, auditPayload); err != nil {
 		return nil, err
 	}
 	return s.TermWithSpec(ctx, tx, t.ID)
+}
+
+// prepareDeprecate 廢棄前的檢查：替代術語必須存在且不是自己；沒有替代術語時，不能仍被已發布術語引用（廢棄保護）。
+// 有待審修訂時一併丟棄。payload 收集審計信息。
+func (s *Service) prepareDeprecate(ctx context.Context, tx pgx.Tx, t *TermOut, replacedBy *int64, rev *revisionRow, payload map[string]any) error {
+	if replacedBy != nil {
+		if *replacedBy == t.ID {
+			return domain.Invalid("replaced_by 不能指向自己")
+		}
+		if _, err := s.GetTerm(ctx, tx, *replacedBy); err != nil {
+			return err
+		}
+		t.ReplacedBy = replacedBy
+		payload["replaced_by"] = *replacedBy
+	} else {
+		users, err := publishedDependents(ctx, tx, t.ID)
+		if err != nil {
+			return err
+		}
+		if len(users) > 0 {
+			return domain.Conflict("仍被以下已發布術語引用，請指定 replaced_by 或先修改下游：%s", strings.Join(users, ", "))
+		}
+	}
+	if rev != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM term_revision WHERE term_id = $1`, t.ID); err != nil {
+			return err
+		}
+		payload["discarded_revision"] = true
+	}
+	return nil
+}
+
+// requireDepsPublished 審批時要求依賴的術語都已發布。
+func requireDepsPublished(ctx context.Context, tx pgx.Tx, id int64) error {
+	pending, err := unpublishedDeps(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return domain.Conflict("依賴的術語尚未發布：%s", strings.Join(pending, ", "))
+	}
+	return nil
+}
+
+// publishDraftAliases 審批時一併發布術語的草稿別名。
+func publishDraftAliases(ctx context.Context, tx pgx.Tx, id int64) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE alias_binding SET status = 'published', updated_at = now() WHERE term_id = $1 AND status = 'draft'`, id)
+	return err
 }
 
 // ---------------- 別名 ----------------
