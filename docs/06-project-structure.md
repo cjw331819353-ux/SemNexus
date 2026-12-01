@@ -9,9 +9,11 @@ SemNexus/
 ├── go.mod / go.sum                    # Go 1.24.8
 ├── cmd/semnexus-core/                 # Go REST 和內部詞典快照入口
 ├── cmd/semnexus-worker/               # Go 索引 worker，支援 --once / --reindex-all
+├── cmd/semnexus-sync/                 # Go 數據源同步：<code> [--dry-run] / --due / --watch
 ├── internal/
 │   ├── api/                           # 路由、API Key、Problem Details、參數校驗
-│   ├── app/                           # 管理、搜尋、歸一化、解析與查詢日誌
+│   ├── app/                           # 管理、搜尋、歸一化、解析、查詢日誌、數據源 / 數據集 / 綁定 / 映射清單
+│   ├── connectors/                    # MySQL / StarRocks / Oracle / OpenAPI 連接器（只讀元數據）
 │   ├── domain/                        # 角色、生命週期與業務錯誤
 │   ├── engine/                        # gRPC 客戶端
 │   ├── indexer/                       # outbox 版本發布、搜尋文件重建及事件確認
@@ -19,7 +21,7 @@ SemNexus/
 │   ├── config/                        # 環境配置
 │   └── store/                         # pgx 連接池、事務、引擎詞典快照
 ├── gen/semnexus_proto/engine/v1/       # Go gRPC 生成代碼
-├── service/                           # Python REST 基線、數據綁定與遷移
+├── service/                           # Alembic 遷移與 Python REST 基線（M4 下線）
 │   ├── pyproject.toml                 #   命令：semnexus-api / semnexus-worker
 │   ├── alembic.ini
 │   ├── migrations/versions/          # 0001 初始表、0002 數據綁定、0003 outbox 詞典版本
@@ -113,7 +115,7 @@ SemNexus/
 ├── deploy/
 │   ├── docker-compose.yml             # 平台、網關、管理端與可選 MCP
 │   ├── docker-compose.contract.yml    # 隔離的契約測試環境
-│   ├── gateway/nginx.conf             # Go / Python 路徑分流，限制內部接口
+│   ├── gateway/nginx.conf             # /api/v1 全部到 Go，/docs 到 Python，限制內部接口
 │   ├── docker/                        # Go 與 Python Dockerfile
 │   └── postgres/init.sql
 ├── scripts/

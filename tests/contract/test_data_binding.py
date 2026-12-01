@@ -3,19 +3,19 @@
 from pathlib import Path
 
 import yaml
-from conftest import eventually, ok, warehouse_sql
+from conftest import eventually, ok
 
 V1 = "/api/v1"
 DEMO = Path(__file__).resolve().parents[2] / "scripts" / "demo"
 
 
-def _manifest(dom: str, wh: str, api_src: str, schema: str) -> str:
+def _manifest(dom: str, wh: str, api_src: str, orders: str, amount: str, level: str) -> str:
     return f"""
 version: 1
 bindings:
-  - {{term: {dom}/revenue, source: {wh}, dataset: {schema}.orders, field: amount, role: metric,
+  - {{term: {dom}/revenue, source: {wh}, dataset: {orders}, field: {amount}, role: metric,
      expression: SUM(amount), filter: "status = 'PAID'", is_primary: true}}
-  - {{term: {dom}/vip, source: {wh}, dataset: {schema}.orders, field: level, operator: in,
+  - {{term: {dom}/vip, source: {wh}, dataset: {orders}, field: {level}, operator: in,
      values: [VIP3, VIP4]}}
   - {{term: {dom}/revenue, source: {api_src}, dataset: getTradeStats, field: response.data.gmv,
      role: metric}}
@@ -33,7 +33,7 @@ def _post_yaml(api, text: str, **params):
     )
 
 
-def test_data_binding_flow(api, ids):
+def test_data_binding_flow(api, ids, warehouse):
     dom, wh, src, schema = ids.code("dbt"), ids.code("wh"), ids.code("api"), ids.code("wh")
 
     # ---- 術語 ----
@@ -61,21 +61,17 @@ def test_data_binding_flow(api, ids):
         terms[code] = t
 
     # ---- 物理數倉 ----
-    warehouse_sql(f"""
-        DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema};
-        CREATE TABLE {schema}.orders (id BIGINT PRIMARY KEY, dt DATE NOT NULL, amount NUMERIC(18,2),
-                                      status VARCHAR(16), level VARCHAR(8));
-        COMMENT ON TABLE {schema}.orders IS '订单明细';
-        COMMENT ON COLUMN {schema}.orders.amount IS '订单金额';
-        CREATE TABLE {schema}.tmp_scratch (x INT);
-    """)
+    warehouse.create_orders(schema)
     try:
-        _run_flow(api, dom, wh, src, schema, terms)
+        _run_flow(api, warehouse, dom, wh, src, schema, terms)
     finally:
-        warehouse_sql(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        warehouse.drop_schema(schema)
 
 
-def _run_flow(api, dom, wh, src, schema, terms):
+def _run_flow(api, warehouse, dom, wh, src, schema, terms):
+    # 平台同步後看到的名字（Oracle 為大寫）
+    n = warehouse.ident
+    orders = f"{n(schema)}.{n('orders')}"
     # ---- 數據源校驗 ----
     bad = api.admin.post(
         f"{V1}/datasources",
@@ -119,15 +115,11 @@ def _run_flow(api, dom, wh, src, schema, terms):
     run = ok(api.admin.post(f"{V1}/datasources/{wh}:sync"))
     assert run["status"] == "success", run
     assert (run["stats"]["datasets_added"], run["stats"]["fields_added"]) == (1, 5)
-    ds = ok(api.reader.get(f"{V1}/datasets/{wh}:{schema}.orders"))
-    assert (
-        ds["description"] == "订单明细"
-        and ds["kind"] == "table"
-        and ds["ref"] == f"{wh}:{schema}.orders"
-    )
+    ds = ok(api.reader.get(f"{V1}/datasets/{wh}:{orders}"))
+    assert ds["description"] == "订单明细" and ds["kind"] == "table" and ds["ref"] == f"{wh}:{orders}"
     cols = {f["name"]: f for f in ds["fields"]}
-    assert cols["id"]["props"]["primary_key"] and cols["dt"]["required"]
-    assert cols["amount"]["description"] == "订单金额"
+    assert cols[n("id")]["props"]["primary_key"] and cols[n("dt")]["required"]
+    assert cols[n("amount")]["description"] == "订单金额"
 
     # ---- OpenAPI 數據源 ----
     spec = yaml.safe_load((DEMO / "trade_api.yaml").read_text(encoding="utf-8"))
@@ -146,7 +138,7 @@ def _run_flow(api, dom, wh, src, schema, terms):
     assert {"query.customer_level", "response.data.gmv"} <= {f["name"] for f in op["fields"]}
 
     # ---- 映射清單 ----
-    manifest = _manifest(dom, wh, src, schema)
+    manifest = _manifest(dom, wh, src, orders, n("amount"), n("level"))
     plan = ok(_post_yaml(api, manifest, dry_run=True))
     assert (plan["applied"], plan["created"]) == (False, 4)
     looked = ok(
@@ -177,13 +169,13 @@ def _run_flow(api, dom, wh, src, schema, terms):
     ents = eventually(both_kinds)
     kinds = {b["dataset_kind"]: b for b in ents["revenue"]["field_bindings"]}
     assert set(kinds) == {"table", "api"}
-    assert kinds["table"]["dataset_ref"] == f"{wh}:{schema}.orders"
+    assert kinds["table"]["dataset_ref"] == f"{wh}:{orders}"
     assert kinds["api"]["api"]["method"] == "GET" and kinds["api"]["json_path"] == "$.data.gmv"
     vm_api = next(v for v in ents["vip"]["value_mappings"] if v["dataset_kind"] == "api")
     assert vm_api["location"] == "query" and vm_api["values"] == ["VIP3", "VIP4"]
 
     # ---- 字段消失 → missing、綁定下線、健康檢查報告 ----
-    warehouse_sql(f"ALTER TABLE {schema}.orders DROP COLUMN amount")
+    warehouse.drop_column(schema, "orders", "amount")
     run = ok(api.admin.post(f"{V1}/datasources/{wh}:sync"))
     assert run["stats"]["fields_missing"] == 1
     assert run["stats"]["broken_bindings"][0]["term"] == f"{dom}/revenue"
@@ -198,12 +190,12 @@ def _run_flow(api, dom, wh, src, schema, terms):
     assert (
         api.admin.post(
             f"{V1}/terms/{terms['revenue']['id']}/field-bindings",
-            json={"dataset": f"{wh}:{schema}.orders", "field": "amount", "role": "metric"},
+            json={"dataset": f"{wh}:{orders}", "field": n("amount"), "role": "metric"},
         ).status_code
         == 422
     )
 
-    warehouse_sql(f"ALTER TABLE {schema}.orders ADD COLUMN amount NUMERIC(18,2)")
+    warehouse.add_decimal_column(schema, "orders", "amount")
     run = ok(api.admin.post(f"{V1}/datasources/{wh}:sync"))
     assert run["stats"]["fields_restored"] == 1 and run["stats"]["broken_bindings"] == []
 

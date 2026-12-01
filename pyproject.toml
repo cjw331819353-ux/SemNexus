@@ -25,6 +25,9 @@ dev = [
   "ruff>=0.8",
   "import-linter>=2.1",
   "grpcio-tools>=1.68",
+  # 契約測試直接在物理數倉上執行 DDL（MySQL / StarRocks 走 MySQL 協議，Oracle 用 thin 模式）
+  "pymysql>=1.1",
+  "oracledb>=2.5",
 ]
 
 [tool.ruff]

@@ -1,7 +1,7 @@
 // Command semnexus-core 是 SemNexus 的 Go 平台核心。
 //
 // 管理接口涵蓋業務域 / 主題域、術語與生命週期、別名、建議審核、反饋（管理類接口）。
-// M2 的搜尋、歸一化及重建接口也由 Go 編排。數據綁定接口仍由 Python 核心提供，網關（deploy/gateway/nginx.conf）按路徑分流；兩者共用同一個數據庫。
+// M2 的搜尋、歸一化及重建接口也由 Go 編排；M3 起數據綁定層（數據源、同步、數據集、術語綁定、映射清單）也遷至 Go。
 package main
 
 import (

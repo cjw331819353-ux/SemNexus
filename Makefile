@@ -30,7 +30,7 @@ help:
 	@echo "make proto            從 proto/ 重新生成 Python gRPC 代碼（Go 用 make go-gen）"
 	@echo "make go-gen           從 engine.proto 重新生成 Go gRPC 代碼"
 	@echo "make go-check         Go 核心：gofmt + vet + 單元測試"
-	@echo "make contract         驗收網關；CONTRACT_TARGET=python 驗收 Python 基線"
+	@echo "make contract         驗收網關；CONTRACT_WAREHOUSE=oracle|starrocks 換測試數倉（默認 mysql）"
 	@echo "make eval             比對兩套索引及搜尋的 Recall@5、Top-1"
 	@echo "make verify-m2        評測並演練引擎停機與恢復"
 	@echo "make auth-check       驗證管理端帳號、權限與 OIDC 完整流程"
@@ -38,7 +38,7 @@ help:
 	@echo "make web-check        前端類型檢查 + 構建"
 
 up:
-	$(COMPOSE) up -d --build postgres engine service worker sync core gateway web
+	$(COMPOSE) up -d --build postgres warehouse engine service worker sync core gateway web
 	$(COMPOSE) exec -T gateway nginx -s reload
 
 down:
@@ -69,13 +69,25 @@ CONTRACT_SERVICES := postgres engine service
 CONTRACT_BASE := http://service:8000
 CONTRACT_INTERNAL := http://service:8000
 endif
-CT := SEMNEXUS_CONTRACT_LEXICON_URL=$(CONTRACT_INTERNAL) SEMNEXUS_CONTRACT_PYTHON_SYNC=$(if $(filter python,$(CONTRACT_TARGET)),true,false) docker compose -p semnexus-contract -f deploy/docker-compose.yml -f deploy/docker-compose.contract.yml
+# 數據綁定用例的測試數倉：mysql（默認）| oracle | starrocks
+CONTRACT_WAREHOUSE ?= mysql
+ifeq ($(CONTRACT_WAREHOUSE),oracle)
+CONTRACT_WH_SERVICE := wh-oracle
+CONTRACT_WH_URL := oracle://system:semnexus@wh-oracle:1521/FREEPDB1
+else ifeq ($(CONTRACT_WAREHOUSE),starrocks)
+CONTRACT_WH_SERVICE := wh-starrocks
+CONTRACT_WH_URL := starrocks://root@wh-starrocks:9030/
+else
+CONTRACT_WH_SERVICE := warehouse
+CONTRACT_WH_URL := mysql://root:semnexus@warehouse:3306/
+endif
+CT := COMPOSE_PROFILES=$(CONTRACT_WAREHOUSE) SEMNEXUS_CONTRACT_WH_URL=$(CONTRACT_WH_URL) SEMNEXUS_CONTRACT_LEXICON_URL=$(CONTRACT_INTERNAL) SEMNEXUS_CONTRACT_PYTHON_SYNC=$(if $(filter python,$(CONTRACT_TARGET)),true,false) docker compose -p semnexus-contract -f deploy/docker-compose.yml -f deploy/docker-compose.contract.yml
 
 contract:
-	$(CT) up -d --build --wait $(CONTRACT_SERVICES)
+	$(CT) up -d --build --wait $(CONTRACT_SERVICES) $(CONTRACT_WH_SERVICE)
 	$(CT) run --rm --no-deps -v $(CURDIR):/app \
 		-e SEMNEXUS_CONTRACT_BASE_URL=$(CONTRACT_BASE) \
-		-e SEMNEXUS_CONTRACT_WAREHOUSE_URL=postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus \
+		-e SEMNEXUS_CONTRACT_WAREHOUSE_URL=$(CONTRACT_WH_URL) \
 		-e SEMNEXUS_CONTRACT_INTERNAL_TOKEN=dev-internal-token \
 		-e SEMNEXUS_CONTRACT_INTERNAL_URL=$(CONTRACT_INTERNAL) \
 			service sh -c "uv sync --all-packages --frozen -q && pytest tests/contract $(PYTEST_ARGS)"; \

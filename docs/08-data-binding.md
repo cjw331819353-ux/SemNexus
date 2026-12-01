@@ -5,12 +5,12 @@
 ```mermaid
 flowchart LR
     subgraph Phys[物理數據源]
-        DB[(SQL 數據庫<br/>PG / MySQL / Hive / ClickHouse …)]
+        DB[(數據庫<br/>MySQL / StarRocks / Oracle)]
         OA[OpenAPI 3 文檔<br/>內聯或 URL]
     end
     subgraph Bind[數據綁定層]
         DS[data_source<br/>配置 + 憑據引用]
-        CN[連接器<br/>SqlConnector / OpenAPIConnector]
+        CN[連接器（Go）<br/>SQLConnector / OpenAPIConnector]
         SY[同步<br/>差異比對 · missing 標記]
         MF[映射清單導入<br/>YAML / JSON · dry-run · 冪等]
     end
@@ -50,12 +50,24 @@ dataset_field + location, json_path, required, ordinal, props JSONB(primary_key/
 
 ## 3. 連接器
 
-### SQL（`connectors/sql.py`）
-- 通過 SQLAlchemy Inspector 讀取 schema → 表 / 視圖 → 列（類型、可空、默認值、註釋）、主鍵、表註釋。
-- `credential_ref` 指向完整連接 URL。PostgreSQL 驅動內置；其他按需安裝：`uv sync --all-packages --extra mysql|clickhouse|hive`。
-- config：`schemas`、`include` / `exclude`（通配）、`include_views`、`max_tables`（默認 2000，超出報錯）。
+### SQL（`internal/connectors/sql.go`、`mysql.go`、`oracle.go`）
 
-### OpenAPI（`connectors/openapi.py`）
+數據綁定層只支持三種數據庫與 OpenAPI。`kind` 仍是 `sql`，具體方言由 `credential_ref` 指向的連接 URL 的 scheme 決定：
+
+| 數據庫 | 連接 URL | 默認端口 | 元數據來源 | schema 含義 |
+|--------|----------|---------|-----------|-------------|
+| MySQL | `mysql://user:pass@host:3306/db?tls=true` | 3306 | `information_schema.TABLES / COLUMNS` | 庫（database） |
+| StarRocks | `starrocks://user:pass@fe-host:9030/db` | 9030 | FE 的 `information_schema`（MySQL 協議） | 庫（database） |
+| Oracle | `oracle://user:pass@host:1521/SERVICE_NAME` | 1521 | `ALL_TABLES / ALL_VIEWS / ALL_TAB_COLUMNS / ALL_COL_COMMENTS / ALL_CONSTRAINTS` | 用戶（自動轉大寫） |
+
+- 讀取表 / 視圖 → 列（類型、可空、默認值、註釋）、主鍵、表註釋；不讀業務數據，只讀賬號即可（MySQL 給 `SELECT`，Oracle 能看到 `ALL_*` 中的目標對象即可）。
+- 兼容 SQLAlchemy 風格的 `mysql+pymysql://`、`oracle+oracledb://`；PostgreSQL 等其他 scheme 直接拒絕（「SQL 數據源只支持 Oracle / MySQL / StarRocks」）。
+- 未指定 `config.schemas` 時讀取 URL 中的默認庫（Oracle 為登錄用戶）；MySQL / StarRocks 的 URL 也沒有庫名時報錯，提示在 `config.schemas` 中列出。
+- Oracle 未加引號的標識符是大寫，同步後的表名 / 列名也是大寫（如 `DW.ORDERS.AMOUNT`），映射清單需按此書寫；`include` / `exclude` 不區分大小寫。
+- 連接超時 15 秒，整次讀取上限 5 分鐘。
+- config：`schemas`、`include` / `exclude`（通配）、`include_views`（默認 true）、`max_tables`（默認 2000，超出報錯）。
+
+### OpenAPI（`internal/connectors/openapi.go`）
 - 支持 3.0 / 3.1；Swagger 2.0 需先轉換。文檔來源：`config.spec`（內聯）或 `config.spec_url`（`credential_ref` 可提供拉取用的 Bearer Token）。
 - 解析：path 級 + operation 級參數（後者覆蓋）、本地 `$ref`（含循環保護）、`allOf` 合併、`oneOf/anyOf` 取首個分支、數組元素展開、3.1 的 type 數組。
 - config：`base_url`、`include_tags`、`include_paths`、`max_depth`（默認 6）。
@@ -65,8 +77,10 @@ dataset_field + location, json_path, required, ordinal, props JSONB(primary_key/
 | 入口 | 說明 |
 |------|------|
 | `POST /datasources/{code}:sync?dry_run=` | 手動同步；dry_run 只算差異 |
-| `semnexus-sync <code> [--dry-run]` / `--due` | 命令行 |
-| Compose `sync`（`semnexus-sync --watch`） | 每分鐘檢查 `sync_interval_minutes` 到期的數據源並同步 |
+| `semnexus-sync <code> [--dry-run]` / `--due` | Go 命令行；同步失敗時退出碼非零 |
+| Compose `sync`（`semnexus-sync --watch`） | Go 常駐進程，每分鐘檢查 `sync_interval_minutes` 到期的數據源並同步 |
+
+同步先完成網絡讀取（連接器），再開短事務寫入元數據，避免慢數據源長時間佔用平台庫連接。數據源憑據的環境變量只需要配置在 Go 核心（`core`）與同步進程（`sync`）上。
 
 `stats` 包含：`datasets_added/updated/missing/restored`、`fields_added/updated/missing/restored`、`datasets_total`、`broken_bindings`。狀態變化的字段所綁定的術語會自動重建索引。
 

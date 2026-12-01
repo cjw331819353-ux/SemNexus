@@ -4,14 +4,14 @@
 
 設計文檔見 [docs/](docs/README.md)。
 
-> **Go 核心已完成 M2。** 網關將管理接口和 `/search`、`/normalize`、`/resolve` 送往 Go。Go worker 建立搜尋索引，Python 引擎提供分詞、詞典、向量和消歧。數據源、實體綁定、定時同步與 OpenAPI 由 Python service 及其排程進程提供。[遷移進度與交付物](docs/09-go-core-python-engine.md)
+> **Go 核心已完成 M3。** 網關把 `/api/v1` 全部送往 Go：管理、語義查詢、數據綁定層（MySQL / StarRocks / Oracle / OpenAPI 數據源、同步、映射清單）。Go worker 建立搜尋索引，Go `sync` 進程定時同步數據源，Python 引擎提供分詞、詞典、向量和消歧；Python service 只剩 Alembic 遷移與 OpenAPI 文檔，M4 下線。[遷移進度與交付物](docs/09-go-core-python-engine.md)
 
 ## 目錄
 
 | 目錄 | 內容 |
 |------|------|
-| `cmd/`、`internal/` | Go API、索引 worker、檢索與歸一化編排、pgx 存取及引擎客戶端 |
-| `service/` | 數據源與綁定接口、同步排程、Alembic 遷移、供比對的 Python REST 和索引基線 |
+| `cmd/`、`internal/` | Go API、索引 worker、數據源同步、連接器、檢索與歸一化編排、pgx 存取及引擎客戶端 |
+| `service/` | Alembic 遷移、供比對的 Python REST 和索引基線（M4 下線） |
 | `mcp/` | MCP Server（厚）：工具 + 用法指南（`get_usage_guide`）+ resources + prompts，只通過 `sdk` 調 REST |
 | `engine/` | Python 智能語義引擎（gRPC）：分詞、繁簡、拼音、詞典、歸一化與消歧、向量 |
 | `proto/`、`gen/` | 引擎契約、Python 與 Go gRPC 生成代碼 |
@@ -25,14 +25,14 @@
 ## 快速開始（只需 Docker）
 
 ```bash
-make up      # 啟動 PostgreSQL、engine、service、core、worker、sync、gateway、web，自動執行遷移
+make up      # 啟動 PostgreSQL、演示 MySQL 數倉、engine、service、core、worker、sync、gateway、web，自動執行遷移
 make admin-invite  # 在終端取得第一個本地管理員 admin 的一次性設定密碼連結
 make seed    # 寫入演示數據（公共 / 電商 / B2B 三個業務域）
 ```
 
 - [管理端](http://localhost:8080) 使用帳號密碼或公司 OIDC 單一登入。首次開啟 `make admin-invite` 產生的連結，自訂密碼後即可在「帳號管理」邀請成員、調整角色及停用帳號。[帳號與 SSO 設定](docs/10-web-console.md#帳號與單一登入)
 - REST 網關使用宿主機 `8000`，API 文檔見 [Swagger UI](http://localhost:8000/docs)。響應頭 `X-SemNexus-Backend` 顯示請求由 `go` 或 `python` 處理。
-- Compose 內網使用 `core:8080`、`service:8000` 和 `engine:50051`。引擎直連 core 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。宿主機 `5432` 連 PostgreSQL。
+- Compose 內網使用 `core:8080`、`service:8000` 和 `engine:50051`。引擎直連 core 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。宿主機 `5432` 連 PostgreSQL，`3307` 連演示 MySQL 數倉。
 - CLI、SDK 和 MCP 可繼續用服務 API Key。Compose 的本機示例提供 `dev-admin-key` 和 `dev-reader-key`，部署時以 `SEMNEXUS_API_KEYS` 指定服務憑據，設為空字串即可停用。
 
 ```bash
@@ -47,11 +47,14 @@ curl -s localhost:8000/api/v1/normalize \
 
 ## 接入物理數據源（數據綁定層）
 
-`make seed` 已演示完整流程：註冊 SQL 數據源 `demo_dw` 與 OpenAPI 數據源 `trade_api` → 同步表結構 / 接口 → 導入映射清單 [`scripts/demo/bindings.yaml`](scripts/demo/bindings.yaml)。接入自己的數據源：
+支持 **MySQL、StarRocks、Oracle** 三種數據庫與 **OpenAPI** 接口。`make seed` 已演示完整流程：註冊 MySQL 數據源 `demo_dw`（Compose 的 `warehouse`）與 OpenAPI 數據源 `trade_api` → 同步表結構 / 接口 → 導入映射清單 [`scripts/demo/bindings.yaml`](scripts/demo/bindings.yaml)。接入自己的數據源：
 
 ```bash
-# 1. 憑據放環境變量（Compose 的 service / sync 進程），平台只存引用
-export SEMNEXUS_DS_SALES_URL='mysql+pymysql://user:***@host:3306/sales'
+# 1. 憑據放環境變量（Compose 的 core / sync 進程），平台只存引用。按數據庫選一種：
+#    mysql://user:***@host:3306/sales
+#    starrocks://user:***@fe-host:9030/sales
+#    oracle://user:***@host:1521/ORCLPDB1
+export SEMNEXUS_DS_SALES_URL='mysql://user:***@host:3306/sales'
 ```
 
 ```bash
@@ -76,8 +79,8 @@ OpenAPI 數據源用 `"kind":"openapi"`，`config` 給 `spec`（內聯文檔）�
 
 ```bash
 make test               # 單元測試：service / mcp / engine
-make contract           # 經網關驗收公開 API，使用獨立資料庫
-make contract CONTRACT_TARGET=python   # 同一套契約直連 Python 基線
+make contract           # 經網關驗收公開 API，使用獨立資料庫與 MySQL 測試數倉
+make contract CONTRACT_WAREHOUSE=oracle      # 數據綁定用例換成 Oracle（starrocks 同理）
 make eval               # 兩個 worker 分別建索引後比對 Recall@5 與 Top-1
 make verify-m2          # 加測引擎實際停機、字面搜尋、索引回滾及恢復
 make go-check           # Go 格式、vet、單元測試

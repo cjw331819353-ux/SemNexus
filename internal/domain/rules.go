@@ -87,3 +87,12 @@ var (
 	AliasTypes  = []string{"slang", "abbr", "colloquial", "english", "typo", "legacy", "synonym"}
 	ActiveState = []string{"active", "inactive"}
 )
+
+// 數據綁定層的枚舉（與 Python schemas 一致）。
+var (
+	SourceKinds    = []string{"sql", "openapi"}
+	DatasetKinds   = []string{"table", "view", "api"}
+	FieldLocations = []string{"column", "query", "path", "header", "cookie", "body", "response"}
+	BindingRoles   = []string{"metric", "dimension", "filter", "key"}
+	ValueOperators = []string{"eq", "in", "between", "like", "ne", "not_in"}
+)

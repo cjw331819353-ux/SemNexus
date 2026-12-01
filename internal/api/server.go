@@ -158,6 +158,29 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/suggestions", s.createSuggestion)
 			r.Post("/suggestions/{ref}", s.suggestionAction) // /suggestions/{id}:accept|reject
 			r.Post("/feedback", s.submitFeedback)
+
+			// 數據綁定層（M3）
+			r.Get("/datasources", s.listSources)
+			r.Post("/datasources", s.createSource)
+			r.Get("/datasources/{ref}", s.getSource)
+			r.Patch("/datasources/{ref}", s.updateSource)
+			r.Delete("/datasources/{ref}", s.deleteSource)
+			r.Post("/datasources/{ref}", s.sourceAction) // /datasources/{code}:test|sync
+			r.Get("/datasources/{ref}/sync-runs", s.listRuns)
+			r.Get("/datasources/{ref}/health", s.sourceHealth)
+			r.Get("/datasets", s.listDatasets)
+			r.Post("/datasets", s.createDataset)
+			r.Get("/datasets/{ref}", s.getDataset)
+			r.Post("/datasets/{ref}/fields", s.addFields)
+			r.Get("/terms/{ref}/context", s.termContext)
+			r.Get("/terms/{ref}/field-bindings", s.listTermBindings(false))
+			r.Post("/terms/{ref}/field-bindings", s.addFieldBinding)
+			r.Get("/terms/{ref}/value-mappings", s.listTermBindings(true))
+			r.Post("/terms/{ref}/value-mappings", s.addValueMapping)
+			r.Delete("/field-bindings/{id}", s.deleteTermBinding(false))
+			r.Delete("/value-mappings/{id}", s.deleteTermBinding(true))
+			r.Post("/bindings/lookup", s.lookupBindings)
+			r.Post("/bindings:import", s.importBindings)
 		})
 	})
 	return r

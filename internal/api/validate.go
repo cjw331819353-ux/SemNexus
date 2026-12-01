@@ -245,3 +245,90 @@ func parseRef(ref string) (id int64, action string, ok bool) {
 	id, err := strconv.ParseInt(idPart, 10, 64)
 	return id, action, err == nil && id > 0
 }
+
+// ---------------- 數據綁定層用到的擴展 ----------------
+
+// rawList 讀取數組字段的原始元素；required 時必須出現且非 null，minLen / maxLen 約束長度（0 表示不限）。
+func (b *body) rawList(key string, required bool, minLen, maxLen int) ([]json.RawMessage, bool) {
+	if !b.has(key) || b.isNull(key) {
+		if required {
+			b.fail(key, "必填")
+		}
+		return nil, false
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(b.m[key], &items); err != nil {
+		b.fail(key, "必須是數組")
+		return nil, false
+	}
+	if minLen > 0 && len(items) < minLen {
+		b.fail(key, "至少需要 %d 項", minLen)
+	}
+	if maxLen > 0 && len(items) > maxLen {
+		b.fail(key, "最多 %d 項", maxLen)
+	}
+	return items, true
+}
+
+// intList 讀取整數數組。
+func (b *body) intList(key string, required bool, minLen, maxLen int) []int64 {
+	items, ok := b.rawList(key, required, minLen, maxLen)
+	if !ok {
+		return nil
+	}
+	out := make([]int64, 0, len(items))
+	for i, raw := range items {
+		var f float64
+		if err := json.Unmarshal(raw, &f); err != nil || f != float64(int64(f)) {
+			b.fail(fmt.Sprintf("%s[%d]", key, i), "必須是整數")
+			continue
+		}
+		out = append(out, int64(f))
+	}
+	return out
+}
+
+// anyList 讀取任意類型元素的數組（保留 JSON 原值）。
+func (b *body) anyList(key string, required bool, minLen int) []any {
+	items, ok := b.rawList(key, required, minLen, 0)
+	if !ok {
+		return nil
+	}
+	out := make([]any, 0, len(items))
+	for _, raw := range items {
+		var v any
+		_ = json.Unmarshal(raw, &v)
+		out = append(out, v)
+	}
+	return out
+}
+
+// bodyFromBytes 從 JSON 對象字節構造校驗器（YAML 清單轉成 JSON 後使用）。
+func bodyFromBytes(raw []byte) (*body, error) {
+	b := &body{m: map[string]json.RawMessage{}}
+	if err := json.Unmarshal(raw, &b.m); err != nil {
+		return nil, domain.Invalid("請求體必須是 JSON 對象")
+	}
+	return b, nil
+}
+
+// readArray 解析請求體為 JSON 對象數組，每個元素一個校驗器。
+func readArray(r *http.Request) ([]*body, error) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	if err != nil {
+		return nil, domain.Invalid("無法讀取請求體")
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, domain.Invalid("請求體必須是 JSON 數組")
+	}
+	out := make([]*body, 0, len(items))
+	for i, it := range items {
+		b, err := bodyFromBytes(it)
+		if err != nil {
+			return nil, domain.Invalid("[%d]: 必須是對象", i)
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}

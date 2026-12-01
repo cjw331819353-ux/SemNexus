@@ -3,7 +3,7 @@
 > 決策（2026-12-01）：**以 Go 作為平台核心後端，以 Python 作為 AI 與智能語義計算的擴展語言。**
 > 本文定義兩者的邊界、通信契約、目錄結構與遷移步驟。對外契約（REST `/api/v1`、MCP 工具、管理端）在遷移中**保持不變**。
 >
-> **M0 至 M2 已完成。** 管理接口、語義查詢、詞典快照和索引 worker 已切換至 Go。M2 的契約、演示評測和引擎停機演練見第 12 節。下一階段 M3 遷移數據綁定層。
+> **M0 至 M3 已完成。** 管理接口、語義查詢、詞典快照、索引 worker 與數據綁定層（MySQL / StarRocks / Oracle / OpenAPI）已切換至 Go，網關把 `/api/v1` 全部送到 Go。M3 交付見第 13 節。下一階段 M4 遷移 MCP 並下線 Python service。
 
 ## 1. 為什麼這樣分
 
@@ -143,7 +143,7 @@ SemNexus/
 │   ├── semnexus-core/          # REST + 內部詞典快照
 │   ├── semnexus-worker/        # outbox 索引
 │   ├── semnexus-mcp/           # M4 規劃的 Go MCP
-│   └── semnexus-sync/          # M3 規劃的 Go 同步 CLI
+│   └── semnexus-sync/          # 數據源同步 CLI / 常駐排程（M3）
 ├── internal/
 │   ├── api/                    # 路由、中間件（鑑權、審計、Problem Details）
 │   ├── app/                    # 用例：domain / term / binding / datasource / manifest / search / normalize
@@ -151,7 +151,7 @@ SemNexus/
 │   ├── store/                  # pgx 連接池、事務、詞典快照
 │   ├── indexer/                # 版本發布、搜尋文件重建與事件確認
 │   ├── retrieval/              # BM25 / 向量 SQL、RRF、校準
-│   ├── connectors/             # M3 規劃的 Go 連接器
+│   ├── connectors/             # MySQL / StarRocks / Oracle / OpenAPI 連接器（M3）
 │   ├── engine/                 # gRPC 客戶端、降級
 │   └── mcp/                    # M4 規劃的工具、資源、prompts 與指南
 ├── proto/semnexus_proto/engine/v1/   # gRPC 契約（Go / Python 共用）
@@ -186,7 +186,7 @@ SemNexus/
 | **M0 契約與基線** ✅ | ① 把現有集成測試改寫為黑盒 HTTP 契約測試（`tests/contract/`，只依賴 base URL）；② 定義 `engine.proto`；③ 抽出 `engine/`：把 nlp / normalize / embedding / 詞典召回包成 gRPC 服務，現有 Python service 也改為調用它 | ✅ `make contract` 7 項全綠；引擎獨立容器運行；import-linter 禁止核心直接 import 引擎 |
 | **M1 Go 骨架 + 管理類接口** ✅ | 業務域 / 主題域 / 術語 / 別名 / 審核 / 建議 / 反饋；鑑權、審計、outbox | 這些路徑的契約測試在 Go 版上全綠，nginx 切流 |
 | **M2 檢索與歸一化** ✅ | Go 檢索 SQL + RRF + 校準；normalize / search / resolve 編排；worker 索引 | 契約測試全綠；評測集 Recall@5 / Top-1 與 Python 版持平（±1%） |
-| **M3 數據綁定層** | 數據源、連接器、同步、清單導入、健康檢查 | 契約測試全綠 |
+| **M3 數據綁定層** ✅ | 數據源、連接器（MySQL / StarRocks / Oracle / OpenAPI）、同步、清單導入、健康檢查 | ✅ 契約測試在 MySQL、Oracle、StarRocks 數倉上全綠，網關 `/api/v1` 全量切到 Go |
 | **M4 MCP + 下線 Python service** | Go MCP（指南內容原樣遷移，`test_guides` 契約改寫為 Go 測試）；刪除 `service/` 與 `mcp/` 的 Python 實現 | MCP 契約測試全綠；只剩 `engine/` 是 Python |
 
 ## 8. 風險與應對
@@ -196,7 +196,7 @@ SemNexus/
 | 遷移期兩套實現並存 | 契約測試是唯一驗收標準；網關按路徑切流，正常部署只有 Go worker 消費索引事件。Python 實作保留作獨立契約與排序基線，M4 下線 |
 | 跨進程延遲 | 批量接口（Analyze / Embed 一次處理多個片段）；引擎與核心同節點部署；P95 預算中為引擎留 15ms |
 | 分詞不一致導致 BM25 失配 | 索引與查詢都只通過引擎的 Analyze 分詞，Go 側不做分詞 |
-| Hive 等數據源的 Go 驅動不成熟 | 連接器接口保留「委託給引擎」的實現：Go 調用引擎的 `Introspect` 擴展點，用 Python 驅動讀取元數據 |
+| 數據源範圍 | M3 起只支持 MySQL / StarRocks / Oracle（均有成熟的純 Go 驅動：go-sql-driver/mysql、go-ora）與 OpenAPI；新增數據庫類型時在 `internal/connectors` 增加一個 dialect |
 | 團隊 Python 代碼被浪費 | 約 40% 的現有代碼（nlp、normalize、embedding、dict 檢索）原樣進入引擎 |
 
 ## 9. 工作量估計
@@ -230,7 +230,7 @@ SemNexus/
 |------|------------|
 | 搜尋與批量解析 | `internal/app/search.go`、`internal/retrieval/`。詞典、全文、向量按術語做加權 RRF，公共域降權，純向量命中按相似度校準。查詢日誌可供既有反饋接口引用。 |
 | 歸一化 | `internal/app/normalize.go`。引擎執行 Extract 與 Rank，Go 批量召回兜底片段，按 Unicode 字符偏移拼接標準名稱並展開有效字段和 API 綁定。 |
-| 索引與詞典 | `cmd/semnexus-worker/`、`internal/indexer/`、`internal/store/lexicon.go`、遷移 `0003`。名稱、別名與定義按術語原子替換。舊的待辦事件自動取得版本。Go 處理 `/admin/reindex`，Compose 的 `sync` 服務每分鐘運行 Python 數據源排程。 |
+| 索引與詞典 | `cmd/semnexus-worker/`、`internal/indexer/`、`internal/store/lexicon.go`、遷移 `0003`。名稱、別名與定義按術語原子替換。舊的待辦事件自動取得版本。Go 處理 `/admin/reindex`；數據源排程在 M3 也遷至 Go。 |
 | 切流 | `/search`、`/normalize`、`/resolve`、`/admin/reindex`、`/healthz` 由網關送到 Go。數據源、綁定、術語 context、OpenAPI 仍由 Python 提供。 |
 
 `make contract` 驗證正常網關入口。`make contract CONTRACT_TARGET=python` 使用 Python 基線與其詞典快照。
@@ -238,3 +238,20 @@ SemNexus/
 `make eval` 讓兩個 worker 在相同演示資料上分別重建索引，再向兩套 REST 實作發送相同的標註查詢。使用 hash embedding、3 個域、8 個術語、36 條查詢，涵蓋繁簡、全形、口語、近音、同名跨域及定義。Python 與 Go 的 Recall@5 均為 100.00%，Top-1 均為 97.22%（35/36），34 筆搜尋文件與 4 個歸一化／解析響應相符。試點業務的真實查詢標註集仍待收集。
 
 `make verify-m2` 另在隔離環境停止引擎，驗證降級搜尋、過濾、反饋、503 與待辦事件，然後重啟引擎並等待常駐 Go worker 自動補建。
+
+## 13. M3 交付物與驗收
+
+| 內容 | 位置與行為 |
+|------|------------|
+| 連接器 | `internal/connectors/`。SQL 方言由連接 URL scheme 決定：`mysql://`、`starrocks://`（MySQL 協議 + FE information_schema）、`oracle://`（go-ora，讀 `ALL_*` 字典視圖）；其他 scheme 拒絕。OpenAPI 解析器逐項移植自 Python（`$ref` 循環保護、`allOf` 合併、字段扁平化、保序），單元測試以 `scripts/demo/trade_api.yaml` 為基準。 |
+| 用例 | `internal/app/datasources.go`、`datasets.go`、`termbindings.go`、`manifest.go`：數據源增刪改查與連接測試、同步差異（missing / restored、失效綁定、受影響術語重建索引）、數據集與字段登記、字段綁定 / 值映射、批量查綁定、術語 context、映射清單導入（冪等、原子、dry-run，每條保存點）。錯誤信息與 Python 版逐字一致。 |
+| 同步 | `cmd/semnexus-sync`：`<code> [--dry-run]`、`--due`、`--watch`（Compose 的 `sync` 服務）。先讀元數據再開短事務寫入；失敗記為 `failed` 的同步記錄，信息脫敏。 |
+| 演示數倉 | Compose 新增 `warehouse`（mysql:8.4），首次啟動執行 `scripts/demo/dw_schema.sql` 建 `dw`、`crm` 兩個庫與只讀賬號 `semnexus_ro`；`SEMNEXUS_DS_DEMO_DW_URL` 只配置在 Go 核心與同步進程。 |
+| 切流 | 網關把 `/api/v1/*` 全部送到 Go；Python service 只負責 Alembic 遷移與 `/docs`、`/openapi.json`，M4 下線。 |
+
+驗收：
+
+- `make go-check`：gofmt、vet、單元測試（含連接器測試）通過。
+- `make contract`：13 項契約測試經網關全綠，數據綁定用例使用 MySQL 數倉（`CONTRACT_WAREHOUSE=mysql`，默認）。
+- `make contract CONTRACT_WAREHOUSE=oracle`：同一套用例在 Oracle Free 23（`gvenzl/oracle-free:23-slim`）上全綠，標識符按 Oracle 規則大寫。
+- `make contract CONTRACT_WAREHOUSE=starrocks`：數據綁定用例在 StarRocks 3.3（`starrocks/allin1-ubuntu:3.3-latest`）上全綠，使用主鍵表，刪列 / 加列等待異步 schema change 完成。

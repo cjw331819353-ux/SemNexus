@@ -1,7 +1,8 @@
 # 契約測試環境（make contract）：
 # - 獨立項目名 -p semnexus-contract，臨時數據卷，跑完即刪；
 # - 不映射宿主機端口，不影響正在運行的開發環境；
-# - 給被測服務注入測試需要的數據源憑據（演示數倉 / 不可連接的帶密碼 URL）。
+# - 給被測服務注入測試需要的數據源憑據（測試數倉 / 不可連接的帶密碼 URL）；
+# - 測試數倉默認 MySQL（warehouse），CONTRACT_WAREHOUSE=oracle|starrocks 時改用對應 profile 的服務。
 services:
   # 業務連接只給一條，語義請求等待引擎時仍須能回調讀取詞典。
   core:
@@ -13,6 +14,9 @@ services:
       SEMNEXUS_OIDC_ISSUER: ""
       SEMNEXUS_OIDC_CLIENT_ID: ""
       SEMNEXUS_OIDC_CLIENT_SECRET: ""
+      # 數據源憑據只在 Go 核心的環境裡，平台庫只存 env:SEMNEXUS_DS_CONTRACT_* 引用
+      SEMNEXUS_DS_CONTRACT_WH_URL: ${SEMNEXUS_CONTRACT_WH_URL:-mysql://root:semnexus@warehouse:3306/}
+      SEMNEXUS_DS_CONTRACT_BAD_URL: mysql://admin:topsecret@no-such-host.invalid:3306/x
   engine:
     environment:
       SEMNEXUS_CORE_URL: ${SEMNEXUS_CONTRACT_LEXICON_URL:-http://core:8080}
@@ -24,5 +28,26 @@ services:
     environment:
       SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_CONTRACT_PYTHON_SYNC:-false}
       SEMNEXUS_API_KEYS: *contract-keys
-      SEMNEXUS_DS_CONTRACT_WH_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
-      SEMNEXUS_DS_CONTRACT_BAD_URL: postgresql+psycopg://admin:topsecret@no-such-host.invalid:5432/x?connect_timeout=2
+  warehouse:
+    ports: !reset []
+    volumes: !override
+      - type: tmpfs
+        target: /var/lib/mysql
+
+  # 可選驗收數倉：make contract CONTRACT_WAREHOUSE=oracle | starrocks
+  wh-oracle:
+    image: gvenzl/oracle-free:23-slim
+    profiles: ["oracle"]
+    environment:
+      ORACLE_PASSWORD: semnexus
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      retries: 60
+  wh-starrocks:
+    image: starrocks/allin1-ubuntu:3.3-latest
+    profiles: ["starrocks"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'SHOW BACKENDS' | grep -q true"]
+      interval: 10s
+      retries: 60

@@ -1,19 +1,17 @@
 """寫入演示數據（冪等），完整走一遍數據綁定流程：
 
 1. 業務域 / 主題域 / 術語 / 黑話
-2. 在平台庫中建演示「數倉」schema（dw、crm），註冊為 SQL 數據源 demo_dw 並同步表結構
+2. 註冊演示數倉（docker-compose 的 MySQL 服務 warehouse，庫 dw、crm）為 SQL 數據源 demo_dw 並同步表結構
 3. 註冊 OpenAPI 數據源 trade_api（內聯 scripts/demo/trade_api.yaml）並同步接口
 4. 導入映射清單 scripts/demo/bindings.yaml（術語 → 表字段 / API 字段）
 
     make seed
-    # 或：SEMNEXUS_BASE_URL=... SEMNEXUS_API_KEY=dev-admin-key SEMNEXUS_DATABASE_URL=... \
-    #     uv run python scripts/seed_demo.py
+    # 或：SEMNEXUS_BASE_URL=... SEMNEXUS_API_KEY=dev-admin-key uv run python scripts/seed_demo.py
 
-步驟 2 需要 SEMNEXUS_DATABASE_URL（建演示 schema），service 進程需要環境變量
-SEMNEXUS_DS_DEMO_DW_URL（數據源憑據），docker-compose 已配置。
+演示數倉的表結構由 warehouse 容器首次啟動時執行 scripts/demo/dw_schema.sql 建好；
+Go 核心 / 同步進程需要環境變量 SEMNEXUS_DS_DEMO_DW_URL（數據源憑據），docker-compose 已配置。
 """
 
-import os
 from pathlib import Path
 
 import yaml
@@ -151,11 +149,10 @@ def main() -> None:
             c.publish(created["id"])
             print(f"ok    term {t['domain']}/{t['code']} → #{created['id']}")
 
-        ensure_demo_warehouse()
         ignore_conflict(
             c.create_datasource,
             code="demo_dw",
-            name="演示数仓（PostgreSQL）",
+            name="演示数仓（MySQL）",
             kind="sql",
             domain="ecommerce",
             credential_ref="env:SEMNEXUS_DS_DEMO_DW_URL",
@@ -182,20 +179,6 @@ def main() -> None:
 
         res = c.import_bindings((DEMO / "bindings.yaml").read_text(encoding="utf-8"))
         print(f"bind  新增 {res['created']}，更新 {res['updated']}，未变 {res['unchanged']}")
-
-
-def ensure_demo_warehouse() -> None:
-    url = os.environ.get("SEMNEXUS_DATABASE_URL")
-    if not url:
-        print("skip  演示数仓 schema（未设置 SEMNEXUS_DATABASE_URL）")
-        return
-    from sqlalchemy import create_engine
-
-    engine = create_engine(url)
-    with engine.begin() as conn:
-        conn.exec_driver_sql((DEMO / "dw_schema.sql").read_text(encoding="utf-8"))
-    engine.dispose()
-    print("ok    演示数仓 schema dw / crm")
 
 
 if __name__ == "__main__":

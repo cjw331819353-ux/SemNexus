@@ -235,7 +235,7 @@ function CreateSourceModal({ open, onClose, onCreated }: { open: boolean; onClos
           <Radio.Group
             optionType="button"
             options={[
-              { value: "sql", label: "SQL 數據庫" },
+              { value: "sql", label: "數據庫（MySQL / StarRocks / Oracle）" },
               { value: "openapi", label: "OpenAPI 接口" },
             ]}
           />
@@ -257,7 +257,7 @@ function CreateSourceModal({ open, onClose, onCreated }: { open: boolean; onClos
           rules={kind === "sql" ? [{ required: true, pattern: /^env:[A-Za-z_][A-Za-z0-9_]*$/, message: "格式 env:VAR_NAME" }] : []}
           extra={
             kind === "sql"
-              ? "指向 service 進程中保存完整連接 URL 的環境變量，平台不保存密碼明文"
+              ? "指向 Go 核心 / 同步進程中保存連接 URL 的環境變量，平台不保存密碼明文。格式：mysql://user:pass@host:3306/db、starrocks://user:pass@host:9030/db、oracle://user:pass@host:1521/SERVICE"
               : "可選：拉取文檔用的 Bearer Token 所在環境變量"
           }
         >
@@ -265,7 +265,7 @@ function CreateSourceModal({ open, onClose, onCreated }: { open: boolean; onClos
         </Form.Item>
         {kind === "sql" ? (
           <>
-            <Form.Item name="schemas" label="Schema" extra="為空時讀取默認 schema">
+            <Form.Item name="schemas" label="Schema" extra="MySQL / StarRocks 為庫名，Oracle 為用戶名；為空時讀取連接 URL 中的默認庫（Oracle 為登錄用戶）">
               <Select mode="tags" open={false} placeholder="如：dw、ods" />
             </Form.Item>
             <Space.Compact block>
@@ -383,7 +383,7 @@ export default function DataSourcesPage() {
               <dt>編碼</dt>
               <dd className="mono">{s.code}</dd>
               <dt>類型</dt>
-              <dd>{s.kind === "sql" ? "SQL 數據庫" : "OpenAPI"}</dd>
+              <dd>{s.kind === "sql" ? "數據庫" : "OpenAPI"}</dd>
               <dt>數據集</dt>
               <dd>{s.dataset_count}</dd>
               <dt>憑據</dt>
