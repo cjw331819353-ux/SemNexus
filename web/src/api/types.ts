@@ -14,7 +14,9 @@ export type TermType =
   | "entity"
   | "rule"
   | "time_expr"
-  | "concept";
+  | "concept"
+  | "hierarchy"
+  | "model";
 
 export interface SubjectNode {
   id: number;
@@ -49,6 +51,12 @@ export interface Term {
   definition: string | null;
   formula: string | null;
   owner: string | null;
+  steward?: string | null;
+  external_iri?: string | null;
+  tags?: string[];
+  valid_from?: string | null;
+  valid_to?: string | null;
+  scope?: Record<string, unknown> | null;
   status: TermStatus;
   version: number;
   spec?: Spec;
@@ -62,6 +70,9 @@ export interface TermPage {
 }
 
 export interface AliasBinding {
+  locale: string;
+  ambiguous: boolean;
+  clarification: string | null;
   id: number;
   term_id: number;
   text: string;
@@ -225,6 +236,8 @@ export interface BrokenBinding {
 }
 
 export interface DataSourceHealth {
+  stale_bindings: number;
+  affected_terms: { id: number; code: string; name: string }[];
   data_source: string;
   datasets_active: number;
   datasets_missing: number;

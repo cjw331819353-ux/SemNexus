@@ -4,6 +4,8 @@
 // - 引擎是無狀態計算服務：不寫平台數據庫、不做權限判斷。
 // - 詞典由引擎按 lexicon_version 緩存；請求攜帶核心當前的詞典版本，引擎發現落後時
 //   調用核心的內部接口 GET /internal/v1/lexicon 拉取已發布術語與別名快照。
+// - 指定語義發布的請求以 gRPC metadata semnexus-release-id 攜帶正整數 id。
+//   Analyze / DictSearch / Extract / Rank 使用該發布獨立的詞典及分詞器，由內部詞典接口的 release_id 參數載入。
 // - 所有 span（start / end）都是原文中的字符偏移（Unicode code point，左閉右開）；
 //   引擎的文本歸一化保證與原文等長，因此偏移可直接用於原文。
 // - id 為 0 表示「無」（proto3 標量沒有 null）。
@@ -513,6 +515,8 @@ type DocHit struct {
 	Score         float64                `protobuf:"fixed64,2,opt,name=score,proto3" json:"score,omitempty"`
 	DocKind       string                 `protobuf:"bytes,3,opt,name=doc_kind,json=docKind,proto3" json:"doc_kind,omitempty"` // alias | term_name
 	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	Ambiguous     bool                   `protobuf:"varint,5,opt,name=ambiguous,proto3" json:"ambiguous,omitempty"`        // 完整短語命中明確標記的多義別名
+	Clarification string                 `protobuf:"bytes,6,opt,name=clarification,proto3" json:"clarification,omitempty"` // 詞典中登記的澄清問題
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -571,6 +575,20 @@ func (x *DocHit) GetDocKind() string {
 func (x *DocHit) GetText() string {
 	if x != nil {
 		return x.Text
+	}
+	return ""
+}
+
+func (x *DocHit) GetAmbiguous() bool {
+	if x != nil {
+		return x.Ambiguous
+	}
+	return false
+}
+
+func (x *DocHit) GetClarification() string {
+	if x != nil {
+		return x.Clarification
 	}
 	return ""
 }
@@ -1703,12 +1721,14 @@ const file_semnexus_proto_engine_v1_engine_proto_rawDesc = "" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x126\n" +
 	"\x06filter\x18\x02 \x01(\v2\x1e.semnexus.engine.v1.TermFilterR\x06filter\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12'\n" +
-	"\x0flexicon_version\x18\x04 \x01(\x03R\x0elexiconVersion\"f\n" +
+	"\x0flexicon_version\x18\x04 \x01(\x03R\x0elexiconVersion\"\xaa\x01\n" +
 	"\x06DocHit\x12\x17\n" +
 	"\aterm_id\x18\x01 \x01(\x03R\x06termId\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x01R\x05score\x12\x19\n" +
 	"\bdoc_kind\x18\x03 \x01(\tR\adocKind\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"D\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x1c\n" +
+	"\tambiguous\x18\x05 \x01(\bR\tambiguous\x12$\n" +
+	"\rclarification\x18\x06 \x01(\tR\rclarification\"D\n" +
 	"\x12DictSearchResponse\x12.\n" +
 	"\x04hits\x18\x01 \x03(\v2\x1a.semnexus.engine.v1.DocHitR\x04hits\"\xe7\x01\n" +
 	"\tCandidate\x12\x17\n" +

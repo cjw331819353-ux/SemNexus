@@ -1,7 +1,7 @@
 # 12 · 元模型差距分析與 M6 改造計畫
 
 > 對照文件：《SemNexus 統一語義元模型詳細設計 V1.0》（下稱「設計稿」）。
-> 基線：[11 · 統一語義元模型層](11-semantic-metamodel.md) 的 M5.1–M5.4 實作（M5.3 / M5.4 目前仍在工作目錄、尚未提交）。
+> 分析基線為 [11 · 統一語義元模型層](11-semantic-metamodel.md) 的 M5.1–M5.4 實作（`44f1484`）。各項 M6 實作與驗收位置見[第 6 節](#6-實作與驗收對照)。
 > 結論先行：**M5 的骨架方向與設計稿一致，校驗與發布機制已經可執行，部分做法比設計稿更具體；主要差距在「口徑細節」與「可信證據」，而不在存儲形態。** 改造採增量遷移，不重寫 `term` 為 `semantic_asset`。
 
 ## 1. 總體評價
@@ -556,3 +556,22 @@ M6 完成後，元模型具備時間錨點、空值與除零策略、角色路�
 | M6.5 | 有效訂單（參數化）、客戶等級決策表 |
 | M6.7 | 以變更集一次發布 `ecommerce@demo-v2`，演示啟用與回復 |
 | M6.8 | 銷售分析模型 |
+
+## 6. 實作與驗收對照
+
+| 里程碑 | 可重現的驗收 |
+|---|---|
+| M6.1 | 概念、別名消歧、待審別名匯入與相同內容的摘要。[契約測試](../tests/contract/test_m61_concepts.py) |
+| M6.2 | 時間角色、備用鍵、抽象實體、衍生屬性、值域及不同角色的欄位可見性。[契約測試](../tests/contract/test_m62_attributes.py) |
+| M6.3 | 雙路徑必須指定 `via`，抽樣發現一對多後校驗拒絕該路徑，已發布的關係變更進入修訂。[契約測試](../tests/contract/test_m63_relations.py) |
+| M6.4 | 時間錨點、庫存期末聚合、除零與同比、公式 AST、層級、數值基準，以及 v1 清單升級提示。[契約測試](../tests/contract/test_m64_metrics.py) |
+| M6.5 | 參數覆寫、可編譯規則、決策表輸入粒度、枚舉輸出及分類門檻。[契約測試](../tests/contract/test_m65_rules.py) |
+| M6.6 | 三筆來源觀測的覆蓋率為 2/3，嚴格層級識別一子多父，欄位刪除後健康狀態與嚴格發布反映漂移。[契約測試](../tests/contract/test_m66_drift.py) |
+| M6.7 | 一次審批相依草稿、編輯使審核失效、預覽變動，以及多個業務域的啟用與回復。[契約測試](../tests/contract/test_m67_changesets.py) |
+| M6.8 | 同一區域的兩個角色有獨立路徑和操作權限，解析及凍結模型使用同一發布。[契約測試](../tests/contract/test_m68_analysis.py) |
+
+`make go-check` 執行 Go 靜態檢查與單元測試，`make lint` 與 `make test` 檢查 Python。`make web-check` 檢查前端型別並建置。端對端驗收使用獨立資料庫，可分別執行 `make contract`、`make contract CONTRACT_WAREHOUSE=oracle` 及 `make contract CONTRACT_WAREHOUSE=starrocks`。
+
+`make seed` 在演示 MySQL 上建立兩個發布，驗證錯誤基數、日期與地區層級，以及啟用與回復的版本指針。以 `ecommerce@demo-v2` 讀取銷售模型時應有五個角色，其中收貨區域與門店區域對應不同路徑。[演示清單](../scripts/demo/metamodel.yaml) · [指標與模型讀取](11-semantic-metamodel.md#15-m6-模型證據與發布)
+
+本輪以 MySQL、Oracle、StarRocks 為來源，各通過相同的 30 項 HTTP 契約測試。另以 M5 服務建立術語並發布，再將同一資料庫從 `0007` 升到 `0015`，核對原始快照、舊發布讀取及補算的版本摘要。審核者將啟用版本從 `demo-v1` 切到 `demo-v2` 再回復時，同一個 MCP reader 讀到的支付金額可用維度依序為 2、6、2 個。重跑演示匯入後，69 個模型項目與 38 筆綁定均相同。

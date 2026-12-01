@@ -67,6 +67,8 @@ def test_metamodel_flow(api, ids):
     pay_time = ok(api.reader.get(f"{V1}/terms", params={"domain": D, "code": "order.pay_time"}))["items"][0]
     assert ok(api.reader.get(f"{V1}/terms/{pay_time['id']}"))["spec"]["time_grains"] == ["day", "month"]
 
+    ok(api.writer.patch(f"{V1}/terms/{order['id']}", json={"spec": {**got["spec"], "temporal_mode": "event", "event_time_attr": "order.pay_time"}}))
+
     # 保存時的結構校驗
     bad("x1", "attribute", {"entity": "order", "kind": "measure", "data_type": "money"}, "spec.data_type")
     bad("x2", "attribute", {"entity": "order.id", "kind": "measure"}, "spec.entity", "這裡需要 entity")
@@ -74,7 +76,8 @@ def test_metamodel_flow(api, ids):
     bad("x4", "attribute", {"kind": "measure", "colour": "red"}, "spec.colour: 不支持的字段")
     bad("x5", "attribute", {"entity": "order"}, "spec.kind: 必填")
     bad("x6", "dimension", {"entity": "order", "kind": "measure"}, "dimension 類型的術語只能是 dimension 屬性")
-    bad("x7", "concept", {"grain": "x"}, "concept 類型的術語沒有結構化定義")
+    bad("x7", "time_expr", {"grain": "x"}, "time_expr 類型的術語沒有結構化定義")
+    bad("x8", "concept", {"grain": "x"}, "spec.grain")
 
     # ---------- 實體關係 ----------
     rel_body = {"domain": D, "from": "order", "to": "buyer", "name": "placed_by", "cardinality": "many_to_one",
@@ -105,7 +108,7 @@ def test_metamodel_flow(api, ids):
     cond = paid["spec"]["condition"]["and"]
     assert cond[0]["attr"]["id"] == status["id"] and cond[1]["attr"]["code"] == "buyer.level"
     assert paid["spec"]["severity"] is None
-    bad("r1", "rule", {"kind": "filter", "entity": "order", "condition": {"attr": "order.status", "op": "gt",
+    bad("r1", "rule", {"kind": "filter", "entity": "order", "condition": {"attr": "order.status", "op": "invalid",
                                                                            "values": [1]}}, "spec.condition.op")
     bad("r2", "rule", {"kind": "filter", "entity": "order", "severity": "error",
                        "condition": {"attr": "order.status", "op": "is_null"}}, "只有 constraint 規則使用 severity")
@@ -137,7 +140,7 @@ def test_metamodel_flow(api, ids):
     ds = derived["spec"]
     assert ds["base"]["code"] == "pay_amount" and [m["code"] for m in ds["modifiers"]] == ["paid_order"]
     assert ds["additivity"] == "additive" and ds["dimensions"] == []
-    aov = term("avg_order_value", "客單價", "metric", {"kind": "composite", "formula": "{pay_amount} / {pay_buyers}"})
+    aov = term("avg_order_value", "客單價", "metric", {"kind": "composite", "formula": "{pay_amount} / {pay_buyers}", "zero_division": "null"})
     assert [r["code"] for r in aov["spec"]["formula_refs"]] == ["pay_amount", "pay_buyers"]
     assert aov["spec"]["additivity"] == "non_additive"
 
@@ -257,5 +260,7 @@ def test_metamodel_flow(api, ids):
 
     # 刪除實體關係後，維度不再可達
     assert api.writer.delete(f"{V1}/entity-relations/{rel['id']}").status_code == 204
+    ok(api.writer.post(f"{V1}/terms/{order['id']}:submit"))
+    ok(api.reviewer.post(f"{V1}/terms/{order['id']}:approve"))
     issues = _issues(api, buyers["id"])
     assert any("buyer.level" in i and "不可到達" in i for i in issues), issues

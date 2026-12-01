@@ -24,6 +24,8 @@ class DictHit:
     score: float
     doc_kind: str  # alias | term_name
     text: str
+    ambiguous: bool = False
+    clarification: str = ""
 
 
 def term_passes(meta: TermMeta, f: TermFilter) -> bool:
@@ -46,7 +48,10 @@ def _hits(lex: Lexicon, entries: list[LexEntry], score: float, f: TermFilter) ->
         meta = lex.terms.get(e.term_id)
         if meta and term_passes(meta, f):
             kind = "alias" if e.method == "alias_exact" else "term_name"
-            out.append(DictHit(e.term_id, score, kind, e.surface))
+            ambiguous = e.ambiguous and score == 1.0 and (
+                not e.scope_domain_id or not f.domain_ids or e.scope_domain_id in f.domain_ids
+            )
+            out.append(DictHit(e.term_id, score, kind, e.surface, ambiguous, e.clarification or ""))
     return out
 
 

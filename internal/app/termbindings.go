@@ -12,6 +12,7 @@ import (
 
 // FieldBindingIn 術語 → 字段綁定。
 type FieldBindingIn struct {
+	Priority   int     `json:"priority"`
 	Dataset    string  `json:"dataset"`
 	Field      string  `json:"field"`
 	Role       string  `json:"role"`
@@ -40,6 +41,7 @@ type TermBindings struct {
 
 // TermContext 術語完整上下文：術語、已發布別名、有效綁定。
 type TermContext struct {
+	RuleExplanation     map[string]any     `json:"rule_explanation,omitempty"`
 	Release             string             `json:"release,omitempty"`
 	EffectiveDimensions []*TermRefOut      `json:"effective_dimensions,omitempty"`
 	Term                *TermOut           `json:"term"`
@@ -64,14 +66,14 @@ const bindingJoins = ` JOIN dataset_field f ON f.id = b.field_id JOIN dataset d 
 // fieldBindingRows 按條件查字段綁定（含已失效字段，供管理視圖），主綁定優先。
 func fieldBindingRows(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]bindingJSON, error) {
 	return collectBindings(ctx, tx, `SELECT jsonb_build_object('id', b.id, 'term_id', b.term_id, 'role', b.role,
-		'expression', b.expression, 'filter', b.filter_expr, 'is_primary', b.is_primary) || `+bindingTarget+`
-		FROM field_binding b`+bindingJoins+` WHERE `+cond+` ORDER BY b.is_primary DESC, b.id`, args...)
+		'expression', b.expression, 'filter', b.filter_expr, 'is_primary', b.is_primary,'priority',b.priority,'verification_state',b.verification_state,'verified_at',b.verified_at,'evidence_id',b.evidence_id) || `+bindingTarget+`
+		FROM field_binding b`+bindingJoins+` WHERE `+cond+` ORDER BY b.priority DESC,b.is_primary DESC, b.id`, args...)
 }
 
 // valueMappingRows 按條件查值映射（含已失效字段）。
 func valueMappingRows(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]bindingJSON, error) {
 	return collectBindings(ctx, tx, `SELECT jsonb_build_object('id', b.id, 'term_id', b.term_id, 'operator', b.operator,
-		'values', b.match_values, 'display', b.display) || `+bindingTarget+`
+		'values', b.match_values, 'display', b.display,'verification_state',b.verification_state,'verified_at',b.verified_at,'evidence_id',b.evidence_id) || `+bindingTarget+`
 		FROM value_mapping b`+bindingJoins+` WHERE `+cond+` ORDER BY b.id`, args...)
 }
 
@@ -155,8 +157,8 @@ func (s *Service) AddFieldBinding(ctx context.Context, tx pgx.Tx, actor domain.P
 		return nil, err
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO field_binding (term_id, field_id, role, expression, filter_expr, is_primary)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, t.ID, f.id, in.Role, in.Expression, in.Filter, in.IsPrimary).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO field_binding (term_id, field_id, role, expression, filter_expr, is_primary,priority)
+		VALUES ($1, $2, $3, $4, $5, $6,$7) RETURNING id`, t.ID, f.id, in.Role, in.Expression, in.Filter, in.IsPrimary, in.Priority).Scan(&id); err != nil {
 		return nil, err
 	}
 	if err := enqueueTerm(ctx, tx, t.ID); err != nil { // 數據集過濾依賴綁定
@@ -205,12 +207,20 @@ func (s *Service) AddValueMapping(ctx context.Context, tx pgx.Tx, actor domain.P
 
 // ListFieldBindings 術語的全部字段綁定（含已失效，便於修復）。
 func (s *Service) ListFieldBindings(ctx context.Context, tx pgx.Tx, termID int64) ([]bindingJSON, error) {
-	return fieldBindingRows(ctx, tx, "b.term_id = $1", termID)
+	return fieldBindingRows(ctx, tx, bindingReadScope(ctx), termID)
 }
 
 // ListValueMappings 術語的全部值映射（含已失效）。
 func (s *Service) ListValueMappings(ctx context.Context, tx pgx.Tx, termID int64) ([]bindingJSON, error) {
-	return valueMappingRows(ctx, tx, "b.term_id = $1", termID)
+	return valueMappingRows(ctx, tx, bindingReadScope(ctx), termID)
+}
+
+// bindingReadScope 讓綁定管理讀取與消費介面使用相同的受限屬性遮蔽，亦保護取值所屬的屬性。
+func bindingReadScope(ctx context.Context) string {
+	if domain.RequestPrincipal(ctx).Has("reviewer") {
+		return "b.term_id=$1"
+	}
+	return `b.term_id=$1 AND NOT EXISTS(SELECT FROM attribute_def a WHERE a.sensitivity='restricted' AND (a.term_id=b.term_id OR a.term_id IN(SELECT to_term_id FROM term_relation WHERE from_term_id=b.term_id AND rel_type='value_of')))`
 }
 
 // DeleteFieldBinding 刪除字段綁定。
@@ -241,6 +251,10 @@ func deleteBindingRow(ctx context.Context, tx pgx.Tx, actor domain.Principal, ta
 
 // LookupBindings 批量取術語的有效綁定（NL2SQL 專用），可限定數據集；按請求順序返回，重複 id 合併。
 func (s *Service) LookupBindings(ctx context.Context, tx pgx.Tx, termIDs []int64, dataset, release string) ([]TermBindings, error) {
+	release, err := releaseForIDs(ctx, tx, release, termIDs)
+	if err != nil {
+		return nil, err
+	}
 	f, err := s.scope(ctx, tx, nil, dataset, release)
 	if err != nil {
 		return nil, err
@@ -298,6 +312,10 @@ func (s *Service) GetTermContext(ctx context.Context, tx pgx.Tx, termID int64) (
 
 // TermContextInRelease 讀取完整的凍結術語，以相同界面供 SDK 與 MCP 消費。
 func (s *Service) TermContextInRelease(ctx context.Context, tx pgx.Tx, id int64, release string) (*TermContext, error) {
+	release, err := releaseForIDs(ctx, tx, release, []int64{id})
+	if err != nil {
+		return nil, err
+	}
 	rid, err := s.releaseID(ctx, tx, release)
 	if err != nil {
 		return nil, err

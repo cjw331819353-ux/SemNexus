@@ -13,9 +13,53 @@ import (
 
 // ModelImport 是同域聲明式元模型。先登記所有術語，再解析定義，因此可引用清單稍後宣告的對象。
 type ModelImport struct {
-	Domain    string
-	Terms     []TermCreate
-	Relations []EntityRelationIn
+	Version       int64
+	ChangeSet     string
+	TermRelations []ManifestTermRelation
+	Domain        string
+	Terms         []TermCreate
+	Relations     []EntityRelationIn
+}
+
+// ManifestTermRelation 以可攜式引用指定語義關係的起點與終點。
+type ManifestTermRelation struct {
+	From any
+	TermRelationIn
+}
+
+// importTermRelation 以起點、終點、種類對照既有關係，拒絕範圍不同的重複宣告。
+func (s *Service) importTermRelation(ctx context.Context, tx pgx.Tx, p domain.Principal, domainCode string, rel ManifestTermRelation) error {
+	r, err := s.resolverFor(ctx, tx, domainCode)
+	if err != nil {
+		return err
+	}
+	from, err := r.resolve(rel.From, "from")
+	if err != nil {
+		return err
+	}
+	to, err := r.resolve(rel.To, "to")
+	if err != nil {
+		return err
+	}
+	if err = r.err(); err != nil {
+		return err
+	}
+	var props map[string]any
+	err = tx.QueryRow(ctx, "SELECT props FROM term_relation WHERE from_term_id=$1 AND to_term_id=$2 AND rel_type=$3", from.ID, to.ID, rel.RelType).Scan(&props)
+	if store.IsNoRows(err) {
+		_, err = s.AddTermRelation(ctx, tx, p, from.ID, rel.TermRelationIn)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if rel.Props == nil {
+		rel.Props = map[string]any{}
+	}
+	if canonical(props) != canonical(rel.Props) {
+		return domain.Conflict("語義關係 %s 的範圍與現況不一致", rel.RelType)
+	}
+	return nil
 }
 
 // ModelImportItem 說明單個術語或關係的處置。成功套用才返回可繼續送審的 id。
@@ -28,6 +72,8 @@ type ModelImportItem struct {
 
 // ModelImportOut 回傳處置統計、錯誤位置與是否真的寫入資料庫。
 type ModelImportOut struct {
+	Warnings  []Issue           `json:"warnings,omitempty"`
+	ChangeSet *ChangeSet        `json:"change_set,omitempty"`
 	Applied   bool              `json:"applied"`
 	DryRun    bool              `json:"dry_run"`
 	Created   int               `json:"created"`
@@ -41,10 +87,14 @@ type ModelImportOut struct {
 // importPatch 比較正規化後的定義，以同義引用、可加性預設值或推導的 key 重匯時仍是冪等。
 // 已發布術語與既有修訂合併比較，實際修改交回正常的待審修訂流程。
 func (s *Service) importPatch(ctx context.Context, tx pgx.Tx, p domain.Principal, t *TermOut, in TermCreate) (bool, error) {
-	patch := TermPatch{SetName: true, Name: &in.Name, SetDefinition: in.Definition != nil, Definition: in.Definition,
+	patch := TermPatch{Aliases: in.Aliases, Governance: in.Governance, GovernanceKeys: in.GovernanceKeys, SetName: true, Name: &in.Name, SetDefinition: in.Definition != nil, Definition: in.Definition,
 		SetSpec: in.Spec != nil, Spec: in.Spec}
 	merged := patch
 	before, err := s.TermWithSpec(ctx, tx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	priorAliases, err := s.ListAliases(ctx, tx, t.ID)
 	if err != nil {
 		return false, err
 	}
@@ -59,6 +109,9 @@ func (s *Service) importPatch(ctx context.Context, tx pgx.Tx, p domain.Principal
 			return false, err
 		}
 		before = preview.Preview
+		if preview.Aliases != nil {
+			priorAliases = preview.Aliases
+		}
 	}
 	var changed bool
 	err = s.trialApply(ctx, tx, p, t, merged, func(sp pgx.Tx) error {
@@ -68,6 +121,13 @@ func (s *Service) importPatch(ctx context.Context, tx pgx.Tx, p domain.Principal
 		}
 		changes, err := domain.DiffJSON(before, after, "revision")
 		changed = len(changes) > 0
+		if err == nil && len(in.Aliases) > 0 {
+			aliases, e := s.ListAliases(ctx, sp, t.ID)
+			if e != nil {
+				return e
+			}
+			changed = changed || canonical(aliasContents(priorAliases)) != canonical(aliasContents(aliases))
+		}
 		return err
 	})
 	if err != nil || !changed {
@@ -98,6 +158,20 @@ func (s *Service) importRelation(ctx context.Context, tx pgx.Tx, p domain.Princi
 		return 0, "", err
 	}
 	rows, err := queryEntityRelations(ctx, tx, "WHERE from_entity_id=$1 AND to_entity_id=$2 AND name=$3", from.ID, to.ID, *in.Name)
+	if err == nil {
+		rev, e := loadRevision(ctx, tx, from.ID)
+		if e != nil {
+			return 0, "", e
+		}
+		if rev != nil && rev.Patch.Relations != nil {
+			rows = nil
+			for _, row := range *rev.Patch.Relations {
+				if row.To == to.ID && row.Name == *in.Name {
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
 	if err != nil {
 		return 0, "", err
 	}
@@ -116,7 +190,9 @@ func (s *Service) importRelation(ctx context.Context, tx pgx.Tx, p domain.Princi
 	if err := r.err(); err != nil {
 		return 0, "", err
 	}
-	if row.Cardinality == *in.Cardinality && eqStr(row.Description, in.Description) && canonical(row.JoinKeys) == canonical(keys) {
+	roles := row.RelationRoles
+	roles.merge(in)
+	if canonical(roles) == canonical(row.RelationRoles) && row.Cardinality == *in.Cardinality && eqStr(row.Description, in.Description) && canonical(row.JoinKeys) == canonical(keys) {
 		return row.ID, "unchanged", nil
 	}
 	_, err = s.UpdateEntityRelation(ctx, tx, p, row.ID, in)
@@ -164,6 +240,11 @@ func (s *Service) applyModel(ctx context.Context, tx pgx.Tx, p domain.Principal,
 			out.Items[i].Action = "update"
 		}
 	}
+	for _, rel := range in.TermRelations {
+		if err := s.importTermRelation(ctx, tx, p, in.Domain, rel); err != nil {
+			return err
+		}
+	}
 	seen := map[int64]bool{}
 	for _, rel := range in.Relations {
 		id, action, err := s.importRelation(ctx, tx, p, rel)
@@ -192,9 +273,25 @@ func (s *Service) applyModel(ctx context.Context, tx pgx.Tx, p domain.Principal,
 			}
 		}
 	}
-	for _, t := range terms {
-		if err := s.requireValid(ctx, sp, t.ID); err != nil {
-			return fmt.Errorf("%s: %w", t.Code, err)
+	for i, t := range terms {
+		result, err := s.ValidateTerm(ctx, sp, t.ID)
+		if err != nil {
+			return err
+		}
+		var blocking []Issue
+		input := in.Terms[i]
+		for _, issue := range result.Issues {
+			// M5 清單缺少新引入的策略時，允許保留為待補草稿。提交和批次審批仍使用完整校驗。
+			legacyPeriod := issue.Path == "spec.time_attr" && input.Spec["kind"] == "derived" && input.Spec["time_period"] != nil && input.Spec["time_attr"] == nil
+			legacyDivision := issue.Path == "spec.zero_division" && input.Spec["kind"] == "composite" && input.Spec["zero_division"] == nil
+			if in.Version == 1 && input.TermType == "metric" && (legacyPeriod || legacyDivision) {
+				out.Warnings = append(out.Warnings, Issue{Path: t.Code + "." + issue.Path, Message: issue.Message})
+			} else {
+				blocking = append(blocking, issue)
+			}
+		}
+		if len(blocking) > 0 {
+			return fmt.Errorf("%s: %w", t.Code, validationError(blocking))
 		}
 	}
 	return nil
@@ -218,7 +315,7 @@ func (s *Service) ImportModel(ctx context.Context, tx pgx.Tx, p domain.Principal
 		out.Items = []ModelImportItem{}
 		return out, nil
 	}
-	for i, it := range out.Items {
+	for _, it := range out.Items {
 		switch it.Action {
 		case "create":
 			out.Created++
@@ -227,11 +324,42 @@ func (s *Service) ImportModel(ctx context.Context, tx pgx.Tx, p domain.Principal
 		default:
 			out.Unchanged++
 		}
-		if dry && it.Action == "create" {
-			out.Items[i].ID = 0
+	}
+	if in.ChangeSet != "" {
+		members := []ChangeItem{}
+		for _, item := range out.Items {
+			if item.Kind == "entity_relation" {
+				continue
+			}
+			term, err := s.GetTerm(ctx, batch, item.ID)
+			if err != nil {
+				return nil, err
+			}
+			rev, err := loadRevision(ctx, batch, item.ID)
+			if err != nil {
+				return nil, err
+			}
+			if term.Status == "draft" || rev != nil {
+				members = append(members, ChangeItem{Term: item.ID})
+			}
+		}
+		if len(members) > 0 {
+			out.ChangeSet, err = s.PutChange(ctx, batch, p, in.ChangeSet, "匯入 "+in.Domain+" 元模型", members)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if dry {
+		for i, it := range out.Items {
+			if it.Action == "create" {
+				out.Items[i].ID = 0
+			}
+		}
+		if out.ChangeSet != nil {
+			out.ChangeSet.ID = 0
+			out.ChangeSet.Items = nil
+		}
 		return out, nil
 	}
 	out.Applied = true

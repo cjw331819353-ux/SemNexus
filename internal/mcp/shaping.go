@@ -72,7 +72,7 @@ func orNil(v any) any {
 // shapeTerm 術語摘要：id、code、name、type、domain（可選 definition）。
 func shapeTerm(t map[string]any, withDefinition bool) map[string]any {
 	out := map[string]any{}
-	for _, k := range []string{"id", "code", "name", "type", "domain", "spec"} {
+	for _, k := range []string{"id", "code", "name", "type", "domain", "spec", "validity"} {
 		out[k] = t[k]
 	}
 	if withDefinition {

@@ -107,14 +107,19 @@ function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () =>
                             <span className="mono">{String(d.props.path)}</span> {d.description}
                           </span>
                         ) : (
-                          d.description ?? <span className="muted">—</span>
+                          (d.description ?? <span className="muted">—</span>)
                         ),
                     },
                     { title: "字段", width: 70, render: (_, d) => d.fields.length },
                     {
                       title: "狀態",
                       width: 90,
-                      render: (_, d) => (d.sync_state === "active" ? <Tag color="success">有效</Tag> : <Tag color="error">已消失</Tag>),
+                      render: (_, d) =>
+                        d.sync_state === "active" ? (
+                          <Tag color="success">有效</Tag>
+                        ) : (
+                          <Tag color="error">已消失</Tag>
+                        ),
                     },
                   ]}
                 />
@@ -131,7 +136,16 @@ function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () =>
                   dataSource={runs.data ?? []}
                   columns={[
                     { title: "時間", width: 180, render: (_, r) => fmtTime(r.started_at) },
-                    { title: "結果", width: 120, render: (_, r) => <Space size={4}><SyncTag status={r.status} />{r.dry_run && <Tag>預演</Tag>}</Space> },
+                    {
+                      title: "結果",
+                      width: 120,
+                      render: (_, r) => (
+                        <Space size={4}>
+                          <SyncTag status={r.status} />
+                          {r.dry_run && <Tag>預演</Tag>}
+                        </Space>
+                      ),
+                    },
                     { title: "觸發", dataIndex: "triggered_by", width: 110 },
                     { title: "變化", render: (_, r) => <RunSummary run={r} /> },
                   ]}
@@ -145,9 +159,20 @@ function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () =>
                 <Space direction="vertical" size={16} style={{ width: "100%" }}>
                   <Space size={8} wrap>
                     <Tag color="success">有效數據集 {health.data.datasets_active}</Tag>
-                    <Tag color={health.data.datasets_missing ? "error" : "default"}>消失數據集 {health.data.datasets_missing}</Tag>
-                    <Tag color={health.data.fields_missing ? "error" : "default"}>消失字段 {health.data.fields_missing}</Tag>
+                    <Tag color={health.data.datasets_missing ? "error" : "default"}>
+                      消失數據集 {health.data.datasets_missing}
+                    </Tag>
+                    <Tag color={health.data.fields_missing ? "error" : "default"}>
+                      消失字段 {health.data.fields_missing}
+                    </Tag>
                   </Space>
+                  {health.data.stale_bindings > 0 && (
+                    <Alert
+                      type="warning"
+                      message={`漂移綁定 ${health.data.stale_bindings} 筆`}
+                      description={health.data.affected_terms.map((t) => t.name + " · " + t.code).join("、")}
+                    />
+                  )}
                   {health.data.broken_bindings.length ? (
                     <Table
                       rowKey={(b) => `${b.kind}-${b.id}`}
@@ -155,10 +180,26 @@ function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () =>
                       pagination={false}
                       dataSource={health.data.broken_bindings}
                       columns={[
-                        { title: "術語", dataIndex: "term", render: (v) => <span className="mono">{v}</span> },
-                        { title: "目標", render: (_, b) => <span className="mono">{b.dataset}.{b.field}</span> },
+                        {
+                          title: "術語",
+                          dataIndex: "term",
+                          render: (v) => <span className="mono">{v}</span>,
+                        },
+                        {
+                          title: "目標",
+                          render: (_, b) => (
+                            <span className="mono">
+                              {b.dataset}.{b.field}
+                            </span>
+                          ),
+                        },
                         { title: "類型", dataIndex: "kind", width: 120 },
-                        { title: "原因", dataIndex: "reason", width: 120, render: (v) => <Tag color="error">{v}</Tag> },
+                        {
+                          title: "原因",
+                          dataIndex: "reason",
+                          width: 120,
+                          render: (v) => <Tag color="error">{v}</Tag>,
+                        },
                       ]}
                     />
                   ) : (

@@ -29,6 +29,9 @@ func (s *Service) scope(ctx context.Context, tx pgx.Tx, codes []string, dataset,
 	var f searchScope
 	var err error
 	if release != "" {
+		if release == "current" && len(codes) == 1 {
+			release = codes[0] + "@current"
+		}
 		f.ReleaseID, err = s.releaseID(ctx, tx, release)
 		f.Version = -f.ReleaseID // 獨立的向量快取空間
 	} else {
@@ -136,6 +139,7 @@ func datasetID(ctx context.Context, tx pgx.Tx, ref string) (int64, error) {
 
 // brief 為查詢公開的術語摘要。搜尋略去空字段，歸一化的完整模型則保留 null。
 type brief struct {
+	Validity   *string `json:"validity,omitempty"`
 	Spec       any     `json:"spec,omitempty"`
 	ID         *int64  `json:"id"`
 	Code       string  `json:"code"`
@@ -149,6 +153,9 @@ type brief struct {
 // searchFields 略去搜尋響應內的空欄位，歸一化則直接輸出完整的 brief。
 func (b brief) searchFields() map[string]any {
 	out := map[string]any{"id": b.ID, "code": b.Code, "name": b.Name, "type": b.Type, "domain": b.Domain}
+	if b.Validity != nil {
+		out["validity"] = *b.Validity
+	}
 	if b.Spec != nil {
 		out["spec"] = b.Spec
 	}
@@ -171,12 +178,12 @@ func (m *modelReader) briefs(ids []int64) (map[int64]brief, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT t.id,t.code,t.name,t.term_type,d.code,s.path,t.definition
+	query := `SELECT t.id,t.code,t.name,t.term_type,d.code,s.path,t.definition,CASE WHEN current_date<t.valid_from THEN '自 '||to_char(t.valid_from,'YYYY-MM-DD')||' 起生效' WHEN current_date>t.valid_to THEN '已於 '||to_char(t.valid_to,'YYYY-MM-DD')||' 到期' END
 		FROM term t JOIN business_domain d ON d.id=t.domain_id LEFT JOIN subject_area s ON s.id=t.subject_id
 		WHERE t.id=ANY($1) AND t.status='published'`
 	args := []any{ids}
 	if m.release != 0 {
-		query = `SELECT id,snapshot#>>'{term,code}',name,term_type,snapshot#>>'{term,domain}',subject_path,snapshot#>>'{term,definition}'
+		query = `SELECT id,snapshot#>>'{term,code}',name,term_type,snapshot#>>'{term,domain}',subject_path,snapshot#>>'{term,definition}',CASE WHEN current_date<(snapshot#>>'{term,valid_from}')::date THEN '自 '||(snapshot#>>'{term,valid_from}')||' 起生效' WHEN current_date>(snapshot#>>'{term,valid_to}')::date THEN '已於 '||(snapshot#>>'{term,valid_to}')||' 到期' END
 			FROM release_term WHERE id=ANY($1) AND release_id=$2 AND status='published'`
 		args = append(args, m.release)
 	}
@@ -187,7 +194,7 @@ func (m *modelReader) briefs(ids []int64) (map[int64]brief, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var b brief
-		if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.Type, &b.Domain, &b.Subject, &b.Definition); err != nil {
+		if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.Type, &b.Domain, &b.Subject, &b.Definition, &b.Validity); err != nil {
 			return nil, err
 		}
 		b.Spec = specs[*b.ID]
@@ -213,11 +220,11 @@ func bindings(ctx context.Context, tx pgx.Tx, ids []int64, dataset int64, keepNu
 		return out, nil
 	}
 	rows, err := tx.Query(ctx, `WITH b AS (
-		SELECT term_id,field_id,id,true AS is_field,is_primary,jsonb_build_object('role',role,
-			'expression',expression,'filter',filter_expr,'is_primary',is_primary) AS extra
+		SELECT term_id,field_id,id,true AS is_field,is_primary,priority,jsonb_build_object('role',role,
+			'expression',expression,'filter',filter_expr,'is_primary',is_primary,'priority',priority,'verification_state',verification_state,'verified_at',verified_at,'evidence_id',evidence_id) AS extra
 			FROM field_binding WHERE term_id=ANY($1)
-		UNION ALL SELECT term_id,field_id,id,false,false,jsonb_build_object('operator',operator,
-			'values',match_values,'display',display) FROM value_mapping WHERE term_id=ANY($1)
+		UNION ALL SELECT term_id,field_id,id,false,false,0,jsonb_build_object('operator',operator,
+			'values',match_values,'display',display,'verification_state',verification_state,'verified_at',verified_at,'evidence_id',evidence_id) FROM value_mapping WHERE term_id=ANY($1)
 	)
 	SELECT b.term_id,b.is_field,b.extra || jsonb_build_object('id',b.id,'term_id',b.term_id,
 		'dataset',q.name,'dataset_ref',concat_ws(':',src.code,q.name),'data_source',src.code,
@@ -230,7 +237,7 @@ func bindings(ctx context.Context, tx pgx.Tx, ids []int64, dataset int64, keepNu
 	LEFT JOIN data_source src ON src.id=d.data_source_id
 	CROSS JOIN LATERAL (SELECT concat_ws('.',nullif(d.schema_name,''),d.table_name) AS name) q
 	WHERE d.sync_state='active' AND f.sync_state='active' AND ($2::bigint=0 OR d.id=$2)
-	ORDER BY b.is_primary DESC,b.id`, ids, dataset)
+	ORDER BY b.priority DESC,b.is_primary DESC,b.id`, ids, dataset)
 	if err != nil {
 		return nil, err
 	}

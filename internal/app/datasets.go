@@ -24,6 +24,8 @@ type FieldOut struct {
 
 // DatasetOut 數據集（表 / 視圖 / API 接口）。ref = source:schema.table，全局唯一。
 type DatasetOut struct {
+	Grain       *string        `json:"grain"`
+	SchemaHash  *string        `json:"schema_hash"`
 	ID          int64          `json:"id"`
 	Ref         string         `json:"ref"`
 	Name        string         `json:"name"`
@@ -49,6 +51,7 @@ type FieldIn struct {
 
 // DatasetCreate 手工登記數據集（無法自動同步時使用）。
 type DatasetCreate struct {
+	Grain       *string        `json:"grain"`
 	TableName   string         `json:"table_name"`
 	SchemaName  *string        `json:"schema_name"`
 	DataSource  *string        `json:"data_source"`
@@ -61,7 +64,7 @@ type DatasetCreate struct {
 }
 
 const datasetSelect = `SELECT d.id, concat_ws(':', src.code, q.name), q.name, src.code, d.kind, d.source,
-	d.description, dm.code, d.props, d.sync_state
+	d.description, dm.code, d.props, d.sync_state,d.grain,d.schema_hash
 	FROM dataset d LEFT JOIN data_source src ON src.id = d.data_source_id
 	LEFT JOIN business_domain dm ON dm.id = d.domain_id
 	CROSS JOIN LATERAL (SELECT concat_ws('.', nullif(d.schema_name, ''), d.table_name) AS name) q`
@@ -69,7 +72,7 @@ const datasetSelect = `SELECT d.id, concat_ws(':', src.code, q.name), q.name, sr
 // scanDataset 讀取一行數據集（不含字段）。
 func scanDataset(row pgx.Row) (*DatasetOut, error) {
 	d := &DatasetOut{Fields: []FieldOut{}}
-	err := row.Scan(&d.ID, &d.Ref, &d.Name, &d.DataSource, &d.Kind, &d.Source, &d.Description, &d.Domain, &d.Props, &d.SyncState)
+	err := row.Scan(&d.ID, &d.Ref, &d.Name, &d.DataSource, &d.Kind, &d.Source, &d.Description, &d.Domain, &d.Props, &d.SyncState, &d.Grain, &d.SchemaHash)
 	if d.Props == nil {
 		d.Props = map[string]any{}
 	}
@@ -197,9 +200,9 @@ func (s *Service) CreateDataset(ctx context.Context, tx pgx.Tx, actor domain.Pri
 		domainID = &d.ID
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO dataset (data_source_id, source, schema_name, table_name, kind, props, description, domain_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		sourceID, in.Source, in.SchemaName, in.TableName, in.Kind, in.Props, in.Description, domainID).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO dataset (data_source_id, source, schema_name, table_name, kind, props, description, domain_id,grain)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9) RETURNING id`,
+		sourceID, in.Source, in.SchemaName, in.TableName, in.Kind, in.Props, in.Description, domainID, in.Grain).Scan(&id); err != nil {
 		return nil, err
 	}
 	for i, f := range in.Fields {

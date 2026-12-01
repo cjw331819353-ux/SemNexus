@@ -14,8 +14,9 @@ func TestParseFormula(t *testing.T) {
 		"({a} - {b}) / {b} * 100":      {"a", "b"},
 		"-{a} + 0.5 * { common:days }": {"a", "common:days"},
 		"{gmv.total}":                  {"gmv.total"},
-		"{a}*{a}":                      {"a"},
-		"(( {x} ))":                    {"x"},
+		"case when coalesce({a}, 0) > 0 then round(abs({a}) / nullif({b}, 0), 2) else least(greatest({a}, 0), 1) end": {"a", "b"},
+		"{a}*{a}":   {"a"},
+		"(( {x} ))": {"x"},
 		"{ecommerce:pay_amount} / {ecommerce:buyers}": {"ecommerce:pay_amount", "ecommerce:buyers"},
 	}
 	for expr, want := range ok {
@@ -25,21 +26,24 @@ func TestParseFormula(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"":              "不能為空",
-		"1 + 2":         "至少要引用一個指標",
-		"{a} +":         "不完整",
-		"{a} {b}":       "無法解析",
-		"({a}":          "右括號",
-		"{a":            "右花括號",
-		"{Bad-Code}":    "格式不正確",
-		"{a} % 2":       "無法解析",
-		"{a} / 1.2.3":   "格式不正確",
-		"SUM({a})":      "不允許出現",
-		"{a:b:c}":       "格式不正確",
-		"{a} + )":       "不允許出現",
-		"{a} ^ 2":       "無法解析",
-		"{ecommerce:}":  "格式不正確",
-		"{:pay_amount}": "格式不正確",
+		"":                          "不能為空",
+		"1 + 2":                     "至少要引用一個指標",
+		"{a} +":                     "不完整",
+		"{a} {b}":                   "無法解析",
+		"({a}":                      "右括號",
+		"{a":                        "右花括號",
+		"{Bad-Code}":                "格式不正確",
+		"{a} % 2":                   "無法解析",
+		"{a} / 1.2.3":               "格式不正確",
+		"abs({a}, {a})":             "參數數量",
+		"nullif({a})":               "參數數量",
+		"case when {a} > 0 {a} end": "缺少 then",
+		"SUM({a})":                  "不允許出現",
+		"{a:b:c}":                   "格式不正確",
+		"{a} + )":                   "不允許出現",
+		"{a} ^ 2":                   "無法解析",
+		"{ecommerce:}":              "格式不正確",
+		"{:pay_amount}":             "格式不正確",
 	}
 	for expr, want := range bad {
 		_, err := ParseFormula(expr)
@@ -95,14 +99,14 @@ func TestParseCondition(t *testing.T) {
 	}
 
 	bad := map[string]string{
-		`[]`:                                  "必須是對象",
-		`{}`:                                  "必須且只能是",
-		`{"and":[],"or":[]}`:                  "必須且只能是",
-		`{"and":[]}`:                          "非空數組",
-		`{"and":null}`:                        "不能為 null",
-		`{"attr":"a","op":"gt","values":[1]}`: "op",
-		`{"attr":"a","op":"eq"}`:              "需要 1 個取值",
-		`{"attr":"a","op":"in","values":[]}`:  "至少需要 1 個取值",
+		`[]`:                 "必須是對象",
+		`{}`:                 "必須且只能是",
+		`{"and":[],"or":[]}`: "必須且只能是",
+		`{"and":[]}`:         "非空數組",
+		`{"and":null}`:       "不能為 null",
+		`{"attr":"a","op":"invalid","values":[1]}`:                             "op",
+		`{"attr":"a","op":"eq"}`:                                               "需要 1 個取值",
+		`{"attr":"a","op":"in","values":[]}`:                                   "至少需要 1 個取值",
 		`{"attr":"a","op":"between","values":[1]}`:                             "需要 2 個取值",
 		`{"attr":"a","op":"is_null","values":[1]}`:                             "不帶取值",
 		`{"attr":"a","op":"eq","values":1}`:                                    "必須是數組",
@@ -151,7 +155,7 @@ func TestMetricRules(t *testing.T) {
 		t.Error("DefaultAdditivity")
 	}
 	for termType, want := range map[string]string{"entity": "entity", "dimension": "attribute", "attribute": "attribute",
-		"metric": "metric", "rule": "rule", "concept": "", "dim_value": "", "time_expr": ""} {
+		"metric": "metric", "rule": "rule", "concept": "concept", "dim_value": "", "time_expr": ""} {
 		if got := SpecKind(termType); got != want {
 			t.Errorf("SpecKind(%s) = %q; want %q", termType, got, want)
 		}

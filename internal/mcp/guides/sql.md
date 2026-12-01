@@ -1,6 +1,8 @@
 ## 前置
 先按 `normalize` 指南完成歸一化，並解決所有 `needs_confirmation`。**有未確認歧義時不允許寫 SQL。**
 
+時間條件使用 `explain_metric` 的 `effective_time_attr`。期初、期末按錨點取值，依 `non_additive_dimensions` 避免跨期累加。按 `null_policy`、`zero_division` 與 `comparison` 解讀公式與週期比較。
+
 ## 流程
 1. 收集所有 accepted entity 的 `term.id`。只使用 `kind` 為 `table` / `view` 的綁定；`kind = api` 的按 `api` 指南處理。
    對帶有結構化定義的指標，先調用 `explain_metric`。派生指標的限定條件必須來自返回的規則與時間週期；缺少綁定時請用戶補充。

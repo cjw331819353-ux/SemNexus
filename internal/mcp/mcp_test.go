@@ -160,7 +160,7 @@ func router(r recorded) (int, any) {
 }
 
 var allTools = []string{"get_usage_guide", "list_domains", "normalize_text", "search_terms", "resolve_terms",
-	"get_term", "explain_metric", "get_entity_model", "get_field_mapping", "get_dataset", "submit_feedback", "suggest_alias", "extract_glossary_candidates"}
+	"get_term", "explain_metric", "explain_rule", "get_semantic_model", "get_entity_model", "get_field_mapping", "get_dataset", "submit_feedback", "suggest_alias", "extract_glossary_candidates"}
 
 func TestToolsRegistered(t *testing.T) {
 	cs, _ := connect(t, router, "ecommerce")

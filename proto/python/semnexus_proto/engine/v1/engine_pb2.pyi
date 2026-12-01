@@ -85,16 +85,20 @@ class DictSearchRequest(_message.Message):
     def __init__(self, query: _Optional[str] = ..., filter: _Optional[_Union[TermFilter, _Mapping]] = ..., limit: _Optional[int] = ..., lexicon_version: _Optional[int] = ...) -> None: ...
 
 class DocHit(_message.Message):
-    __slots__ = ("term_id", "score", "doc_kind", "text")
+    __slots__ = ("term_id", "score", "doc_kind", "text", "ambiguous", "clarification")
     TERM_ID_FIELD_NUMBER: _ClassVar[int]
     SCORE_FIELD_NUMBER: _ClassVar[int]
     DOC_KIND_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
+    AMBIGUOUS_FIELD_NUMBER: _ClassVar[int]
+    CLARIFICATION_FIELD_NUMBER: _ClassVar[int]
     term_id: int
     score: float
     doc_kind: str
     text: str
-    def __init__(self, term_id: _Optional[int] = ..., score: _Optional[float] = ..., doc_kind: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+    ambiguous: bool
+    clarification: str
+    def __init__(self, term_id: _Optional[int] = ..., score: _Optional[float] = ..., doc_kind: _Optional[str] = ..., text: _Optional[str] = ..., ambiguous: _Optional[bool] = ..., clarification: _Optional[str] = ...) -> None: ...
 
 class DictSearchResponse(_message.Message):
     __slots__ = ("hits",)

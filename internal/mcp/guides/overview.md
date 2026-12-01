@@ -16,7 +16,7 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 | 確定業務域、主題域 | `list_domains` |
 | 把一句話裡的黑話轉成標準術語 + 字段 + 時間範圍 | `normalize_text` |
 | 查某個詞是什麼意思、口徑是什麼 | `search_terms` → `get_term` |
-| 指標的計算依賴、限定條件或實體的屬性與關聯鍵 | `explain_metric`、`get_entity_model` |
+| 指標的計算依賴、限定條件或實體的屬性與關聯鍵 | `get_semantic_model`、`explain_rule` 與 `explain_metric`、`get_entity_model` |
 | 已有詞語列表，批量解析 | `resolve_terms` |
 | 寫 SQL / 調 API 前取某數據集上的綁定 | `get_field_mapping` |
 | 查看表結構或 API 的方法、路徑、參數、響應字段 | `get_dataset` |

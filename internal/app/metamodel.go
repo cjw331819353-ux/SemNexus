@@ -40,12 +40,13 @@ type metaTerm struct {
 
 // TermRefOut 是 spec 中引用其他術語時的輸出形式。
 type TermRefOut struct {
-	ID       int64  `json:"id"`
-	Domain   string `json:"domain"`
-	Code     string `json:"code"`
-	Name     string `json:"name"`
-	TermType string `json:"term_type"`
-	Status   string `json:"status"`
+	Via      []string `json:"via,omitempty"`
+	ID       int64    `json:"id"`
+	Domain   string   `json:"domain"`
+	Code     string   `json:"code"`
+	Name     string   `json:"name"`
+	TermType string   `json:"term_type"`
+	Status   string   `json:"status"`
 }
 
 // ref 轉為輸出形式。
@@ -253,7 +254,7 @@ func (sr *specReader) strList(k string, allowed []string) []string {
 	var out []string
 	for i, it := range sr.list(k) {
 		s, ok := it.(string)
-		if !ok || !slices.Contains(allowed, s) {
+		if !ok || (allowed != nil && !slices.Contains(allowed, s)) {
 			sr.r.fail(fmt.Sprintf("%s[%d]", sr.key(k), i), "取值必須是 %s 之一", strings.Join(allowed, " / "))
 			continue
 		}
@@ -316,12 +317,14 @@ func (sr *specReader) finish() {
 
 // entityDef 實體詳情。
 type entityDef struct {
+	EntitySemantics[int64]
 	Grain          *string
 	PrimaryDataset *int64
 }
 
 // attrDef 屬性詳情。
 type attrDef struct {
+	AttributeSemantics
 	Entity     *int64
 	Kind       string
 	DataType   *string
@@ -332,6 +335,10 @@ type attrDef struct {
 
 // metricDef 指標詳情。
 type metricDef struct {
+	MetricPolicies
+	TimeAttr         *int64
+	NonAdditive      []int64
+	Via              map[int64][]string
 	Kind             string
 	Measure          *int64
 	Aggregation      *string
@@ -349,6 +356,8 @@ type metricDef struct {
 
 // ruleDef 規則詳情；Condition 為存儲形態（葉子中的引用是 term id）。
 type ruleDef struct {
+	RuleOptions
+	Target    *int64
 	Kind      string
 	Entity    *int64
 	Condition any
@@ -358,10 +367,13 @@ type ruleDef struct {
 // loadEntityDef 讀取實體詳情；沒有返回 nil。
 func loadEntityDef(ctx context.Context, tx pgx.Tx, id int64) (*entityDef, error) {
 	d := &entityDef{}
-	err := tx.QueryRow(ctx, `SELECT grain, primary_dataset_id FROM entity_def WHERE term_id = $1`, id).
-		Scan(&d.Grain, &d.PrimaryDataset)
+	err := tx.QueryRow(ctx, `SELECT grain, primary_dataset_id,entity_kind,abstract,temporal_mode,event_time_attr_id,snapshot_time_attr_id,valid_from_attr_id,valid_to_attr_id,display_attr_id,timezone FROM entity_def WHERE term_id = $1`, id).
+		Scan(&d.Grain, &d.PrimaryDataset, &d.EntityKind, &d.Abstract, &d.TemporalMode, &d.EventTime, &d.SnapshotTime, &d.ValidFrom, &d.ValidTo, &d.Display, &d.Timezone)
 	if store.IsNoRows(err) {
 		return nil, nil
+	}
+	if err == nil {
+		d.AlternateKeys, err = loadEntityKeys(ctx, tx, id)
 	}
 	return d, err
 }
@@ -369,9 +381,9 @@ func loadEntityDef(ctx context.Context, tx pgx.Tx, id int64) (*entityDef, error)
 // loadAttrDef 讀取屬性詳情；沒有返回 nil。
 func loadAttrDef(ctx context.Context, tx pgx.Tx, id int64) (*attrDef, error) {
 	d := &attrDef{}
-	err := tx.QueryRow(ctx, `SELECT entity_term_id, kind, data_type, is_key, unit, time_grains
+	err := tx.QueryRow(ctx, `SELECT entity_term_id, kind, data_type, is_key, unit, time_grains,nullable,multi_valued,sensitivity,semantic_role,capabilities,precision,scale,display_format,value_domain,expression
 		FROM attribute_def WHERE term_id = $1`, id).
-		Scan(&d.Entity, &d.Kind, &d.DataType, &d.IsKey, &d.Unit, &d.TimeGrains)
+		Scan(&d.Entity, &d.Kind, &d.DataType, &d.IsKey, &d.Unit, &d.TimeGrains, &d.Nullable, &d.MultiValued, &d.Sensitivity, &d.SemanticRole, &d.Capabilities, &d.Precision, &d.Scale, &d.DisplayFormat, &d.ValueDomain, &d.Expression)
 	if store.IsNoRows(err) {
 		return nil, nil
 	}
@@ -382,29 +394,45 @@ func loadAttrDef(ctx context.Context, tx pgx.Tx, id int64) (*attrDef, error) {
 func loadMetricDef(ctx context.Context, tx pgx.Tx, id int64) (*metricDef, error) {
 	d := &metricDef{}
 	err := tx.QueryRow(ctx, `SELECT metric_kind, measure_attr_id, aggregation, base_metric_id, time_period_id,
-		formula_expr, additivity, default_time_grain, unit, format, direction FROM metric_def WHERE term_id = $1`, id).
+		formula_expr, additivity, default_time_grain, unit, format, direction,time_attr_id,null_policy,zero_division,comparison,formula_ast,ratio FROM metric_def WHERE term_id = $1`, id).
 		Scan(&d.Kind, &d.Measure, &d.Aggregation, &d.Base, &d.TimePeriod, &d.Formula, &d.Additivity,
-			&d.DefaultTimeGrain, &d.Unit, &d.Format, &d.Direction)
+			&d.DefaultTimeGrain, &d.Unit, &d.Format, &d.Direction, &d.TimeAttr, &d.NullPolicy, &d.ZeroDivision, &d.Comparison, &d.FormulaAST, &d.Ratio)
 	if store.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if d.NonAdditive, err = int64Column(ctx, tx, "SELECT attr_term_id FROM metric_non_additive_dim WHERE metric_term_id=$1 ORDER BY attr_term_id", id); err != nil {
+		return nil, err
+	}
 	if d.Modifiers, err = int64Column(ctx, tx,
 		`SELECT rule_term_id FROM metric_modifier WHERE metric_term_id = $1 ORDER BY ordinal, rule_term_id`, id); err != nil {
 		return nil, err
 	}
-	d.Dimensions, err = int64Column(ctx, tx,
-		`SELECT attr_term_id FROM metric_dimension WHERE metric_term_id = $1 ORDER BY ordinal, attr_term_id`, id)
-	return d, err
+	rows, err := tx.Query(ctx, "SELECT attr_term_id,via FROM metric_dimension WHERE metric_term_id=$1 ORDER BY ordinal,attr_term_id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	d.Via = map[int64][]string{}
+	for rows.Next() {
+		var attr int64
+		var via []string
+		if err := rows.Scan(&attr, &via); err != nil {
+			return nil, err
+		}
+		d.Dimensions = append(d.Dimensions, attr)
+		d.Via[attr] = via
+	}
+	return d, rows.Err()
 }
 
 // loadRuleDef 讀取規則詳情；沒有返回 nil。
 func loadRuleDef(ctx context.Context, tx pgx.Tx, id int64) (*ruleDef, error) {
 	d := &ruleDef{}
-	err := tx.QueryRow(ctx, `SELECT rule_kind, entity_term_id, condition, severity FROM rule_def WHERE term_id = $1`, id).
-		Scan(&d.Kind, &d.Entity, &d.Condition, &d.Severity)
+	err := tx.QueryRow(ctx, `SELECT rule_kind, entity_term_id, condition, severity, execution_mode,parameters,decision,target_attr_id,explanation FROM rule_def WHERE term_id = $1`, id).
+		Scan(&d.Kind, &d.Entity, &d.Condition, &d.Severity, &d.Mode, &d.Parameters, &d.Decision, &d.Target, &d.Explanation)
 	if store.IsNoRows(err) {
 		return nil, nil
 	}
@@ -428,11 +456,14 @@ func int64Column(ctx context.Context, tx pgx.Tx, q string, args ...any) ([]int64
 
 // specDepKinds 是由 spec 推導的依賴種類；重寫 spec 時只替換這些，語義關係（is_a / value_of）推導的依賴不受影響。
 var specDepKinds = []string{"owner_entity", "measure", "base_metric", "time_period", "modifier", "formula",
-	"dimension", "rule_attr", "rule_term"}
+	"dimension", "rule_attr", "rule_term", "derived_from", "time_attr", "non_additive_dim", "hierarchy_level", "rule_input", "rule_output", "model_member"}
 
 // clearSpec 刪除術語的全部詳情行與 spec 推導的依賴。
 func clearSpec(ctx context.Context, tx pgx.Tx, id int64) error {
 	for _, q := range []string{
+		`DELETE FROM concept_def WHERE term_id=$1`,
+		`DELETE FROM model_def WHERE term_id=$1`, `DELETE FROM hierarchy_def WHERE term_id=$1`, `DELETE FROM metric_non_additive_dim WHERE metric_term_id=$1`,
+		`DELETE FROM entity_key WHERE entity_term_id=$1`,
 		`DELETE FROM entity_def WHERE term_id = $1`,
 		`DELETE FROM attribute_def WHERE term_id = $1`,
 		`DELETE FROM metric_modifier WHERE metric_term_id = $1`,
@@ -489,6 +520,12 @@ func (s *Service) saveSpec(ctx context.Context, tx pgx.Tx, t *TermOut, raw map[s
 	sr := newSpecReader(raw, "spec", r)
 	var err error
 	switch kind {
+	case "concept":
+		err = saveConcept(ctx, tx, t.ID, sr)
+	case "model":
+		err = saveAnalysisModel(ctx, tx, t.ID, sr)
+	case "hierarchy":
+		err = saveHierarchy(ctx, tx, t.ID, sr)
 	case "entity":
 		err = saveEntitySpec(ctx, tx, t, sr)
 	case "attribute":
@@ -506,6 +543,11 @@ func (s *Service) saveSpec(ctx context.Context, tx pgx.Tx, t *TermOut, raw map[s
 
 // saveEntitySpec 實體：grain（粒度說明）、primary_dataset（數據集引用）。
 func saveEntitySpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) error {
+	sr.get("keys") // 主鍵由屬性推導，允許完整 spec 回寫。
+	e, err := readEntitySemantics(sr)
+	if err != nil {
+		return err
+	}
 	grain := sr.str("grain", nil, 0)
 	var datasetRef *int64
 	if v, ok := sr.get("primary_dataset"); ok {
@@ -533,9 +575,16 @@ func saveEntitySpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 	if sr.r.err() != nil {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO entity_def (term_id, grain, primary_dataset_id) VALUES ($1, $2, $3)`,
-		t.ID, grain, datasetRef)
-	return err
+	_, err = tx.Exec(ctx, `INSERT INTO entity_def (term_id, grain, primary_dataset_id,entity_kind,abstract,temporal_mode,event_time_attr_id,snapshot_time_attr_id,valid_from_attr_id,valid_to_attr_id,display_attr_id,timezone) VALUES ($1, $2, $3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, t.ID, grain, datasetRef, e.EntityKind, e.Abstract, e.TemporalMode, e.EventTime, e.SnapshotTime, e.ValidFrom, e.ValidTo, e.Display, e.Timezone)
+	if err != nil {
+		return err
+	}
+	for _, key := range e.AlternateKeys {
+		if _, err := tx.Exec(ctx, `INSERT INTO entity_key(entity_term_id,key_name,attr_ids) VALUES($1,$2,$3)`, t.ID, key.Name, key.Attrs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // saveAttributeSpec 屬性：entity、kind、data_type、is_key、unit、time_grains。
@@ -560,6 +609,7 @@ func saveAttributeSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReade
 	isKey := sr.boolean("is_key")
 	unit := sr.str("unit", nil, 32)
 	grains := sr.strList("time_grains", domain.TimeGrains)
+	a := readAttributeSemantics(sr)
 	sr.finish()
 	if sr.r.err() != nil {
 		return nil
@@ -567,12 +617,54 @@ func saveAttributeSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReade
 	if grains == nil {
 		grains = []string{}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO attribute_def (term_id, entity_term_id, kind, data_type, is_key, unit, time_grains)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		t.ID, termID(entity), *kind, dataType, isKey != nil && *isKey, unit, grains); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO attribute_def (term_id, entity_term_id, kind, data_type, is_key, unit, time_grains,nullable,multi_valued,sensitivity,semantic_role,capabilities,precision,scale,display_format,value_domain,expression)
+		VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		t.ID, termID(entity), *kind, dataType, isKey != nil && *isKey, unit, grains, a.Nullable, a.MultiValued, a.Sensitivity, a.SemanticRole, a.Capabilities, a.Precision, a.Scale, a.DisplayFormat, a.ValueDomain, a.Expression); err != nil {
+		return err
+	}
+	if err := saveDerivedRefs(ctx, tx, t, sr, *kind, a.Expression); err != nil {
 		return err
 	}
 	return addDeps(ctx, tx, t.ID, "owner_entity", entity)
+}
+
+// readDimensions 同時接受簡寫引用與 {attr,via} 或展開的 {id,via}，保留每個維度指定的路徑。
+func readDimensions(sr *specReader) ([]*metaTerm, map[int64][]string, error) {
+	var dims []*metaTerm
+	via := map[int64][]string{}
+	for i, item := range sr.list("dimensions") {
+		ref := item
+		var route []string
+		path := fmt.Sprintf("spec.dimensions[%d]", i)
+		if obj, ok := item.(map[string]any); ok {
+			if v, has := obj["attr"]; has {
+				ref = v
+			}
+			if raw := obj["via"]; raw != nil {
+				v, err := domain.ParseVia(raw)
+				if err != nil {
+					sr.r.fail(path+".via", "%v", err)
+				}
+				route = v
+			}
+		}
+		t, err := sr.r.resolve(ref, path, "attribute", "dimension", "hierarchy")
+		if err != nil {
+			return nil, nil, err
+		}
+		if t == nil {
+			continue
+		}
+		if old, ok := via[t.ID]; ok {
+			if !slices.Equal(old, route) {
+				sr.r.fail(path, "重複維度的 via 不一致")
+			}
+			continue
+		}
+		dims = append(dims, t)
+		via[t.ID] = route
+	}
+	return dims, via, nil
 }
 
 // saveMetricSpec 指標：kind 決定可用字段。原子：measure + aggregation；派生：base + time_period + modifiers；
@@ -590,6 +682,20 @@ func saveMetricSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 	var modifiers, formulaRefs []*metaTerm
 	var err error
 	switch d.Kind {
+	case "comparison":
+		if base, err = sr.ref("base", "metric"); err != nil {
+			return err
+		}
+		alternate, err := sr.ref("base_metric", "metric")
+		if err != nil {
+			return err
+		}
+		if base == nil {
+			base = alternate
+		} else if alternate != nil && alternate.ID != base.ID {
+			sr.r.fail(sr.key("base_metric"), "與 base 指向不同指標")
+		}
+		d.Comparison = readComparison(sr)
 	case "atomic":
 		if measure, err = sr.ref("measure", domain.AttributeTypes...); err != nil {
 			return err
@@ -608,9 +714,11 @@ func saveMetricSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 		}
 		sr.unused("派生指標不使用該字段", "measure", "aggregation", "formula")
 	case "composite":
+		sr.get("formula_refs") // 已解析依賴由公式重算。
 		d.Formula = sr.str("formula", nil, 2000)
 		if d.Formula != nil {
-			refs, perr := domain.ParseFormula(*d.Formula)
+			ast, refs, perr := domain.ParseFormulaAST(*d.Formula)
+			d.FormulaAST = ast
 			if perr != nil {
 				sr.r.fail(sr.key("formula"), "%v", perr)
 			}
@@ -626,7 +734,7 @@ func saveMetricSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 		}
 		sr.unused("複合指標不使用該字段", "measure", "aggregation", "base", "time_period", "modifiers")
 	}
-	dims, err := sr.refList("dimensions", domain.AttributeTypes...)
+	dims, via, err := readDimensions(sr)
 	if err != nil {
 		return err
 	}
@@ -638,17 +746,46 @@ func saveMetricSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 	d.DefaultTimeGrain = sr.str("default_time_grain", domain.TimeGrains, 0)
 	d.Unit = sr.str("unit", nil, 32)
 	d.Format = sr.str("format", nil, 32)
+	if b := sr.boolean("format_inferred"); b != nil && *b && optional(d.Format) == "0.0%" {
+		d.Format = nil
+	}
 	d.Direction = sr.str("direction", domain.Directions, 0)
+	d.NullPolicy = sr.str("null_policy", domain.NullPolicies, 0)
+	d.ZeroDivision = sr.str("zero_division", domain.ZeroDivisions, 0)
+	if b := sr.boolean("ratio"); b != nil {
+		d.Ratio = *b
+	}
+	sr.get("formula_ast")
+	sr.get("effective_time_attr")
+	anchor, err := sr.ref("time_attr", domain.AttributeTypes...)
+	if err != nil {
+		return err
+	}
+	nonAdditive, err := sr.refList("non_additive_dimensions", domain.AttributeTypes...)
+	if err != nil {
+		return err
+	}
 	sr.finish()
 	if sr.r.err() != nil {
 		return nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO metric_def (term_id, metric_kind, measure_attr_id, aggregation, base_metric_id,
-		time_period_id, formula_expr, additivity, default_time_grain, unit, format, direction)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		time_period_id, formula_expr, additivity, default_time_grain, unit, format, direction,time_attr_id,null_policy,zero_division,comparison,formula_ast,ratio)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,$13,$14,$15,$16,$17,$18)`,
 		t.ID, d.Kind, termID(measure), d.Aggregation, termID(base), termID(period), d.Formula, d.Additivity,
-		d.DefaultTimeGrain, d.Unit, d.Format, d.Direction); err != nil {
+		d.DefaultTimeGrain, d.Unit, d.Format, d.Direction, termID(anchor), d.NullPolicy, d.ZeroDivision, d.Comparison, d.FormulaAST, d.Ratio); err != nil {
 		return err
+	}
+	if err := addDeps(ctx, tx, t.ID, "time_attr", anchor); err != nil {
+		return err
+	}
+	if err := addDeps(ctx, tx, t.ID, "non_additive_dim", nonAdditive...); err != nil {
+		return err
+	}
+	for _, a := range nonAdditive {
+		if _, err := tx.Exec(ctx, "INSERT INTO metric_non_additive_dim VALUES($1,$2)", t.ID, a.ID); err != nil {
+			return err
+		}
 	}
 	for i, m := range modifiers {
 		if _, err := tx.Exec(ctx, `INSERT INTO metric_modifier (metric_term_id, rule_term_id, ordinal) VALUES ($1, $2, $3)`,
@@ -657,8 +794,8 @@ func saveMetricSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 		}
 	}
 	for i, a := range dims {
-		if _, err := tx.Exec(ctx, `INSERT INTO metric_dimension (metric_term_id, attr_term_id, ordinal) VALUES ($1, $2, $3)`,
-			t.ID, a.ID, i); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO metric_dimension (metric_term_id, attr_term_id, ordinal,via) VALUES ($1, $2, $3,$4)`,
+			t.ID, a.ID, i, via[a.ID]); err != nil {
 			return err
 		}
 	}
@@ -703,6 +840,10 @@ func saveRuleSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) er
 	if kind != nil && *kind == "constraint" && severity == nil {
 		severity = ptr("error")
 	}
+	opts, target, err := readRuleOptions(ctx, tx, t.ID, sr, optional(kind))
+	if err != nil {
+		return err
+	}
 	var stored []byte
 	var attrs, terms []*metaTerm
 	if raw, ok := sr.get("condition"); ok {
@@ -740,8 +881,8 @@ func saveRuleSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) er
 	if sr.r.err() != nil || kind == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO rule_def (term_id, rule_kind, entity_term_id, condition, severity)
-		VALUES ($1, $2, $3, $4, $5)`, t.ID, *kind, termID(entity), stored, severity); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO rule_def (term_id, rule_kind, entity_term_id, condition, severity,execution_mode,parameters,decision,target_attr_id,explanation)
+		VALUES ($1, $2, $3, $4, $5,$6,$7,$8,$9,$10)`, t.ID, *kind, termID(entity), stored, severity, opts.Mode, opts.Parameters, opts.Decision, termID(target), opts.Explanation); err != nil {
 		return err
 	}
 	if err := addDeps(ctx, tx, t.ID, "owner_entity", entity); err != nil {
@@ -777,6 +918,7 @@ type DatasetRefOut struct {
 
 // EntitySpecOut 實體的結構化定義；keys 由 is_key 屬性推導。
 type EntitySpecOut struct {
+	EntitySemantics[TermRefOut]
 	Grain          *string        `json:"grain"`
 	PrimaryDataset *DatasetRefOut `json:"primary_dataset"`
 	Keys           []*TermRefOut  `json:"keys"`
@@ -784,6 +926,7 @@ type EntitySpecOut struct {
 
 // AttributeSpecOut 屬性的結構化定義。
 type AttributeSpecOut struct {
+	AttributeSemantics
 	Entity     *TermRefOut `json:"entity"`
 	Kind       string      `json:"kind"`
 	DataType   *string     `json:"data_type"`
@@ -794,6 +937,11 @@ type AttributeSpecOut struct {
 
 // MetricSpecOut 指標的結構化定義；additivity 未顯式指定時給出推導值。
 type MetricSpecOut struct {
+	MetricPolicies
+	FormatInferred     bool          `json:"format_inferred,omitempty"`
+	TimeAttr           *TermRefOut   `json:"time_attr,omitempty"`
+	EffectiveTime      *TermRefOut   `json:"effective_time_attr,omitempty"`
+	NonAdditive        []*TermRefOut `json:"non_additive_dimensions,omitempty"`
 	Kind               string        `json:"kind"`
 	Measure            *TermRefOut   `json:"measure,omitempty"`
 	Aggregation        *string       `json:"aggregation,omitempty"`
@@ -813,6 +961,8 @@ type MetricSpecOut struct {
 
 // RuleSpecOut 規則的結構化定義；條件樹中的引用展開為術語摘要。
 type RuleSpecOut struct {
+	RuleOptions
+	Target    *TermRefOut `json:"target_attr,omitempty"`
 	Kind      string      `json:"kind"`
 	Entity    *TermRefOut `json:"entity"`
 	Condition any         `json:"condition"`
@@ -841,6 +991,12 @@ func refOf(m map[int64]*metaTerm, id *int64) *TermRefOut {
 // loadSpec 讀取術語的結構化定義；未建模返回 nil。
 func (s *Service) loadSpec(ctx context.Context, tx pgx.Tx, t *TermOut) (any, error) {
 	switch domain.SpecKind(t.TermType) {
+	case "model":
+		return readAnalysisModel(ctx, tx, t.ID)
+	case "hierarchy":
+		return hierarchySpec(ctx, tx, t.ID)
+	case "concept":
+		return loadConcept(ctx, tx, t.ID)
 	case "entity":
 		d, err := loadEntityDef(ctx, tx, t.ID)
 		if err != nil || d == nil {
@@ -858,11 +1014,12 @@ func (s *Service) loadSpec(ctx context.Context, tx pgx.Tx, t *TermOut) (any, err
 		if err != nil {
 			return nil, err
 		}
-		m, err := loadMetaTerms(ctx, tx, keys)
+		m, err := loadMetaTerms(ctx, tx, append(keys[:len(keys):len(keys)], d.attrIDs()...))
 		if err != nil {
 			return nil, err
 		}
 		out.Keys = refsOf(m, keys...)
+		out.EntitySemantics = expandEntity(d, m)
 		return out, nil
 	case "attribute":
 		d, err := loadAttrDef(ctx, tx, t.ID)
@@ -873,7 +1030,7 @@ func (s *Service) loadSpec(ctx context.Context, tx pgx.Tx, t *TermOut) (any, err
 		if err != nil {
 			return nil, err
 		}
-		return &AttributeSpecOut{Entity: refOf(m, d.Entity), Kind: d.Kind, DataType: d.DataType, IsKey: d.IsKey,
+		return &AttributeSpecOut{AttributeSemantics: d.AttributeSemantics, Entity: refOf(m, d.Entity), Kind: d.Kind, DataType: d.DataType, IsKey: d.IsKey,
 			Unit: d.Unit, TimeGrains: d.TimeGrains}, nil
 	case "metric":
 		return s.metricSpecOut(ctx, tx, t)
@@ -882,13 +1039,15 @@ func (s *Service) loadSpec(ctx context.Context, tx pgx.Tx, t *TermOut) (any, err
 		if err != nil || d == nil {
 			return nil, err
 		}
-		ids := idsOf(d.Entity)
+		ids := idsOf(d.Entity, d.Target)
+		ids = append(ids, decisionIDs(d.Decision)...)
 		collectConditionIDs(d.Condition, &ids)
 		m, err := loadMetaTerms(ctx, tx, ids)
 		if err != nil {
 			return nil, err
 		}
-		return &RuleSpecOut{Kind: d.Kind, Entity: refOf(m, d.Entity), Condition: expandCondition(d.Condition, m),
+		expandDecision(d.Decision, m)
+		return &RuleSpecOut{RuleOptions: d.RuleOptions, Target: refOf(m, d.Target), Kind: d.Kind, Entity: refOf(m, d.Entity), Condition: expandCondition(d.Condition, m),
 			Severity: d.Severity}, nil
 	}
 	return nil, nil
@@ -900,7 +1059,12 @@ func (s *Service) metricSpecOut(ctx context.Context, tx pgx.Tx, t *TermOut) (any
 	if err != nil || d == nil {
 		return nil, err
 	}
-	ids := append(idsOf(d.Measure, d.Base, d.TimePeriod), d.Modifiers...)
+	anchor, err := newChecker(ctx, tx).timeAnchor(t.ID, map[int64]bool{})
+	if err != nil {
+		return nil, err
+	}
+	ids := append(idsOf(d.Measure, d.Base, d.TimePeriod, d.TimeAttr, anchor), d.Modifiers...)
+	ids = append(ids, d.NonAdditive...)
 	ids = append(ids, d.Dimensions...)
 	var formulaIDs []int64
 	if d.Formula != nil {
@@ -924,10 +1088,17 @@ func (s *Service) metricSpecOut(ctx context.Context, tx pgx.Tx, t *TermOut) (any
 	if err != nil {
 		return nil, err
 	}
-	out := &MetricSpecOut{Kind: d.Kind, Measure: refOf(m, d.Measure), Aggregation: d.Aggregation,
+	out := &MetricSpecOut{MetricPolicies: d.MetricPolicies, TimeAttr: refOf(m, d.TimeAttr), EffectiveTime: refOf(m, anchor), NonAdditive: refsOf(m, d.NonAdditive...), Kind: d.Kind, Measure: refOf(m, d.Measure), Aggregation: d.Aggregation,
 		Base: refOf(m, d.Base), TimePeriod: refOf(m, d.TimePeriod), Formula: d.Formula,
 		Dimensions: refsOf(m, d.Dimensions...), Additivity: additivity, AdditivityInferred: d.Additivity == nil && additivity != nil, DefaultTimeGrain: d.DefaultTimeGrain,
 		Unit: d.Unit, Format: d.Format, Direction: d.Direction}
+	if out.Format == nil && (d.Ratio || d.Comparison != nil && d.Comparison.Output == "ratio") {
+		out.Format = ptr("0.0%")
+		out.FormatInferred = true
+	}
+	for _, dim := range out.Dimensions {
+		dim.Via = d.Via[dim.ID]
+	}
 	switch d.Kind {
 	case "derived":
 		out.Modifiers = refsOf(m, d.Modifiers...)
@@ -940,15 +1111,17 @@ func (s *Service) metricSpecOut(ctx context.Context, tx pgx.Tx, t *TermOut) (any
 // effectiveAdditivity 推導指標的可加性：顯式值優先；原子按聚合方式；派生沿用基礎指標；複合默認不可加。
 func effectiveAdditivity(ctx context.Context, tx pgx.Tx, d *metricDef) (*string, error) {
 	switch {
+	case d.Ratio || d.Comparison != nil && d.Comparison.Output == "ratio":
+		return ptr("non_additive"), nil
 	case d.Additivity != nil:
 		return d.Additivity, nil
 	case d.Kind == "atomic" && d.Aggregation != nil:
 		return ptr(domain.DefaultAdditivity(*d.Aggregation)), nil
 	case d.Kind == "composite":
 		return ptr("non_additive"), nil
-	case d.Kind == "derived" && d.Base != nil:
+	case (d.Kind == "derived" || d.Kind == "comparison") && d.Base != nil:
 		base, err := loadMetricDef(ctx, tx, *d.Base)
-		if err != nil || base == nil || base.Kind == "derived" {
+		if err != nil || base == nil {
 			return nil, err
 		}
 		return effectiveAdditivity(ctx, tx, base)

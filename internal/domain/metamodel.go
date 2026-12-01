@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // 統一語義元模型的領域規則（docs/11-semantic-metamodel.md）：
@@ -14,26 +13,40 @@ import (
 
 // 元模型枚舉。
 var (
-	AttributeKinds   = []string{"identifier", "dimension", "measure", "time", "descriptive"}
-	DataTypes        = []string{"string", "integer", "decimal", "boolean", "date", "datetime"}
-	TimeGrains       = []string{"day", "week", "month", "quarter", "year"}
-	MetricKinds      = []string{"atomic", "derived", "composite"}
-	Aggregations     = []string{"sum", "count", "count_distinct", "avg", "min", "max"}
-	Additivities     = []string{"additive", "semi_additive", "non_additive"}
-	Directions       = []string{"higher_better", "lower_better", "neutral"}
-	RuleKinds        = []string{"filter", "constraint"}
-	Severities       = []string{"error", "warning"}
-	Cardinalities    = []string{"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
-	RelationTypes    = []string{"is_a", "part_of", "related", "antonym", "value_of"}
-	ConditionOps     = []string{"eq", "ne", "in", "not_in", "between", "like", "is_null", "not_null"}
-	AttributeTypes   = []string{"attribute", "dimension"} // 帶 attribute_def 的術語類型
-	NumericDataTypes = []string{"integer", "decimal"}
+	EntityKinds       = []string{"master", "transaction", "event", "reference", "snapshot", "association", "virtual"}
+	TemporalModes     = []string{"static", "event", "effective_dated", "snapshot"}
+	Sensitivities     = []string{"public", "internal", "confidential", "restricted"}
+	Capabilities      = []string{"filter", "group", "sort"}
+	ValueDomainKinds  = []string{"free", "enumeration", "range", "pattern"}
+	NullPolicies      = []string{"ignore", "as_zero"}
+	ZeroDivisions     = []string{"null", "zero", "error"}
+	ComparisonOffsets = []string{"yoy", "mom", "wow", "dod", "custom"}
+	ComparisonOutputs = []string{"value", "diff", "ratio"}
+	ModelKinds        = []string{"analytical", "entity"}
+	ModelRoleKinds    = []string{"fact", "dimension", "bridge", "time"}
+	ExecutionModes    = []string{"documentation_only", "compile_to_filter", "quality_check"}
+	HitPolicies       = []string{"first", "unique"}
+	ConceptKinds      = []string{"object", "event", "state", "classification", "quantitative", "process", "abstract"}
+	AttributeKinds    = []string{"identifier", "dimension", "measure", "time", "descriptive", "derived"}
+	DataTypes         = []string{"string", "integer", "decimal", "boolean", "date", "datetime", "timestamp", "currency", "percentage"}
+	TimeGrains        = []string{"day", "week", "month", "quarter", "year"}
+	MetricKinds       = []string{"atomic", "derived", "composite", "comparison"}
+	Aggregations      = []string{"sum", "count", "count_distinct", "avg", "min", "max", "first", "last"}
+	Additivities      = []string{"additive", "semi_additive", "non_additive"}
+	Directions        = []string{"higher_better", "lower_better", "neutral"}
+	RuleKinds         = []string{"filter", "constraint", "classification"}
+	Severities        = []string{"error", "warning"}
+	Cardinalities     = []string{"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
+	RelationTypes     = []string{"is_a", "part_of", "related", "antonym", "value_of", "denotes", "equivalent_in_scope"}
+	ConditionOps      = []string{"ge", "gt", "le", "lt", "eq", "ne", "in", "not_in", "between", "like", "is_null", "not_null"}
+	AttributeTypes    = []string{"attribute", "dimension"} // 帶 attribute_def 的術語類型
+	NumericDataTypes  = []string{"integer", "decimal", "currency", "percentage"}
 )
 
 // SpecKind 返回術語類型對應的 spec 種類（entity / attribute / metric / rule）；沒有 spec 的類型返回空串。
 func SpecKind(termType string) string {
 	switch termType {
-	case "entity", "metric", "rule":
+	case "entity", "metric", "rule", "concept", "hierarchy", "model":
 		return termType
 	case "attribute", "dimension":
 		return "attribute"
@@ -43,6 +56,9 @@ func SpecKind(termType string) string {
 
 // DefaultAdditivity 按聚合方式給出原子指標的默認可加性：sum / count 可加，其餘不可加。
 func DefaultAdditivity(aggregation string) string {
+	if aggregation == "first" || aggregation == "last" {
+		return "semi_additive"
+	}
 	if aggregation == "sum" || aggregation == "count" {
 		return "additive"
 	}
@@ -56,133 +72,12 @@ func AggregationFits(aggregation, dataType string) bool {
 	case "sum", "avg":
 		return slices.Contains(NumericDataTypes, dataType)
 	case "min", "max":
-		return slices.Contains(NumericDataTypes, dataType) || dataType == "date" || dataType == "datetime"
+		return slices.Contains(NumericDataTypes, dataType) || dataType == "date" || dataType == "datetime" || dataType == "timestamp"
 	}
 	return true
 }
 
 // ---------------- 複合指標公式 ----------------
-
-// ParseFormula 解析複合指標公式並返回按出現順序去重的指標引用。
-// 語法：表達式 = 項 {(+|-) 項}；項 = 因子 {(*|/) 因子}；因子 = [-] ( {引用} | 數字 | "(" 表達式 ")" )。
-// 引用寫在花括號中，形如 {pay_amount} 或跨域的 {ecommerce:pay_amount}；公式至少引用一個指標。
-func ParseFormula(expr string) ([]string, error) {
-	p := &formulaParser{src: []rune(expr)}
-	if strings.TrimSpace(expr) == "" {
-		return nil, fmt.Errorf("公式不能為空")
-	}
-	if err := p.expression(); err != nil {
-		return nil, err
-	}
-	p.skipSpace()
-	if p.pos < len(p.src) {
-		return nil, fmt.Errorf("第 %d 個字符起無法解析：%q", p.pos+1, string(p.src[p.pos:]))
-	}
-	if len(p.refs) == 0 {
-		return nil, fmt.Errorf("公式至少要引用一個指標，如 {pay_amount}")
-	}
-	return p.refs, nil
-}
-
-// formulaParser 是遞歸下降解析器，只校驗語法並收集引用，不求值。
-type formulaParser struct {
-	src  []rune
-	pos  int
-	refs []string
-}
-
-// skipSpace 跳過空白。
-func (p *formulaParser) skipSpace() {
-	for p.pos < len(p.src) && unicode.IsSpace(p.src[p.pos]) {
-		p.pos++
-	}
-}
-
-// peek 返回下一個非空白字符（到末尾返回 0）。
-func (p *formulaParser) peek() rune {
-	p.skipSpace()
-	if p.pos >= len(p.src) {
-		return 0
-	}
-	return p.src[p.pos]
-}
-
-// expression 解析加減。
-func (p *formulaParser) expression() error {
-	if err := p.term(); err != nil {
-		return err
-	}
-	for c := p.peek(); c == '+' || c == '-'; c = p.peek() {
-		p.pos++
-		if err := p.term(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// term 解析乘除。
-func (p *formulaParser) term() error {
-	if err := p.factor(); err != nil {
-		return err
-	}
-	for c := p.peek(); c == '*' || c == '/'; c = p.peek() {
-		p.pos++
-		if err := p.factor(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// factor 解析一元負號、引用、數字或括號表達式。
-func (p *formulaParser) factor() error {
-	c := p.peek()
-	switch {
-	case c == '-':
-		p.pos++
-		return p.factor()
-	case c == '(':
-		p.pos++
-		if err := p.expression(); err != nil {
-			return err
-		}
-		if p.peek() != ')' {
-			return fmt.Errorf("第 %d 個字符處缺少右括號", p.pos+1)
-		}
-		p.pos++
-		return nil
-	case c == '{':
-		end := slices.Index(p.src[p.pos:], '}')
-		if end < 0 {
-			return fmt.Errorf("第 %d 個字符處的引用缺少右花括號", p.pos+1)
-		}
-		ref := strings.TrimSpace(string(p.src[p.pos+1 : p.pos+end]))
-		if !validRef(ref) {
-			return fmt.Errorf("引用 {%s} 格式不正確，應為 {code} 或 {domain:code}", ref)
-		}
-		if !slices.Contains(p.refs, ref) {
-			p.refs = append(p.refs, ref)
-		}
-		p.pos += end + 1
-		return nil
-	case c >= '0' && c <= '9' || c == '.':
-		start, dots := p.pos, 0
-		for p.pos < len(p.src) && (p.src[p.pos] >= '0' && p.src[p.pos] <= '9' || p.src[p.pos] == '.') {
-			if p.src[p.pos] == '.' {
-				dots++
-			}
-			p.pos++
-		}
-		if dots > 1 || string(p.src[start:p.pos]) == "." {
-			return fmt.Errorf("數字 %q 格式不正確", string(p.src[start:p.pos]))
-		}
-		return nil
-	case c == 0:
-		return fmt.Errorf("公式不完整")
-	}
-	return fmt.Errorf("第 %d 個字符 %q 不允許出現在公式中", p.pos+1, string(c))
-}
 
 // validRef 判斷 code 或 domain:code 形式的術語引用是否合法。
 func validRef(ref string) bool {
@@ -199,6 +94,7 @@ func validRef(ref string) bool {
 // {"and":[...]} / {"or":[...]} / {"not":{...}} / 葉子 {"attr":ref,"op":op,"values":[...]} / 取值引用 {"term":ref}。
 // 引用（Attr / Term）在解析時保持原始 JSON 值，由 app 層解析成 term id 後回寫。
 type Condition struct {
+	Via    []string     `json:"via,omitempty"`
 	And    []*Condition `json:"and,omitempty"`
 	Or     []*Condition `json:"or,omitempty"`
 	Not    *Condition   `json:"not,omitempty"`
@@ -278,7 +174,31 @@ func ParseCondition(v any, path string) (*Condition, error) {
 	if err := checkArity(op, len(c.Values)); err != nil {
 		return nil, fmt.Errorf("%s.values: %v", path, err)
 	}
-	return c, checkKeys(m, path, "attr", "op", "values")
+	if raw := m["via"]; raw != nil {
+		seq, err := ParseVia(raw)
+		if err != nil {
+			return nil, fmt.Errorf("%s.via: %w", path, err)
+		}
+		c.Via = seq
+	}
+	return c, checkKeys(m, path, "attr", "op", "values", "via")
+}
+
+// ParseVia 校驗最多四跳的關係名序列，未提供時由可達性校驗推導唯一路徑。
+func ParseVia(raw any) ([]string, error) {
+	seq, ok := raw.([]any)
+	if !ok || len(seq) > 4 {
+		return nil, fmt.Errorf("必須是最多四個關係名稱的陣列")
+	}
+	out := make([]string, 0, len(seq))
+	for _, item := range seq {
+		s, ok := item.(string)
+		if !ok || !CodePattern.MatchString(s) {
+			return nil, fmt.Errorf("無效的關係名稱")
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // checkKeys 拒絕節點中出現未知字段，避免拼錯的字段被靜默忽略。
@@ -294,7 +214,7 @@ func checkKeys(m map[string]any, path string, allowed ...string) error {
 // checkArity 校驗運算符的取值個數：eq/ne/like 1 個，in/not_in 至少 1 個，between 2 個，is_null/not_null 不帶值。
 func checkArity(op string, n int) error {
 	switch op {
-	case "eq", "ne", "like":
+	case "ge", "gt", "le", "lt", "eq", "ne", "like":
 		if n != 1 {
 			return fmt.Errorf("%s 需要 1 個取值", op)
 		}
@@ -351,7 +271,7 @@ func ValueFits(dataType, op string, v any) bool {
 	case "integer":
 		f, ok := v.(float64)
 		return ok && f == float64(int64(f))
-	case "decimal":
+	case "decimal", "currency", "percentage":
 		_, ok := v.(float64)
 		return ok
 	case "boolean":
@@ -364,7 +284,7 @@ func ValueFits(dataType, op string, v any) bool {
 		}
 		_, err := time.Parse(time.DateOnly, s)
 		return err == nil
-	case "datetime":
+	case "datetime", "timestamp":
 		s, ok := v.(string)
 		if !ok {
 			return false

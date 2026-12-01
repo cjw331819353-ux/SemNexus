@@ -8,6 +8,7 @@ import { ErrorAlert } from "./common";
 
 const TITLES: Record<string, string> = {
   atomic: "原子",
+  comparison: "週期比較", first: "期初", last: "期末",
   derived: "派生",
   composite: "複合",
   identifier: "識別碼",
@@ -89,7 +90,7 @@ function makeCondition(kind: string): Condition<string> {
 }
 
 /** 切換比較操作時保留適用的值，按運算符需求補齊或清空。 */
-function conditionValues(op: string, values: (string | number | boolean)[] = []) {
+function conditionValues(op: string, values: NonNullable<Condition<string>["values"]> = []) {
   if (op === "is_null" || op === "not_null") return [];
   if (op === "between") return [values[0] ?? "", values[1] ?? ""];
   if (op === "in" || op === "not_in") return values.length ? values : [""];
@@ -112,7 +113,7 @@ function ConditionNode({
   const multiple = value.op === "in" || value.op === "not_in";
   const options = (codes: string[]) => codes.map((v) => ({ value: v, label: modelLabel(v) }));
   /** 只替換目前位置，保留同層其他比較值。 */
-  function setValue(index: number, next: string | number | boolean) {
+  function setValue(index: number, next: string | number | boolean | {param:string}) {
     onChange({ ...value, values: vals.map((v, i) => (i === index ? next : v)) });
   }
   return (
@@ -140,7 +141,20 @@ function ConditionNode({
           <Select
             aria-label="比較方式"
             value={value.op}
-            options={options(["eq", "ne", "in", "not_in", "between", "like", "is_null", "not_null"])}
+            options={options([
+              "eq",
+              "ne",
+              "ge",
+              "gt",
+              "le",
+              "lt",
+              "in",
+              "not_in",
+              "between",
+              "like",
+              "is_null",
+              "not_null",
+            ])}
             onChange={(op) => onChange({ ...value, op, values: conditionValues(op, vals) })}
           />
         )}
@@ -152,7 +166,9 @@ function ConditionNode({
               <ConditionNode
                 terms={terms}
                 value={c}
-                onChange={(next) => onChange({ [kind]: children.map((child, n) => (n === i ? next : child)) })}
+                onChange={(next) =>
+                  onChange({ [kind]: children.map((child, n) => (n === i ? next : child)) })
+                }
               />
               {children.length > 1 && (
                 <Button
@@ -163,10 +179,23 @@ function ConditionNode({
               )}
             </div>
           ))}
-          <Button icon={<PlusOutlined />} onClick={() => onChange({ [kind]: [...children, makeCondition("attr")] })}>
+          <Button
+            icon={<PlusOutlined />}
+            onClick={() => onChange({ [kind]: [...children, makeCondition("attr")] })}
+          >
             加入子條件
           </Button>
         </>
+      )}
+      {kind === "attr" && (
+        <Form.Item label="關係路徑">
+          <Select
+            mode="tags"
+            open={false}
+            value={value.via ?? []}
+            onChange={(via) => onChange({ ...value, via: via.length ? via : undefined })}
+          />
+        </Form.Item>
       )}
       {value.not && <ConditionNode value={value.not} terms={terms} onChange={(not) => onChange({ not })} />}
       {kind === "attr" &&
@@ -174,20 +203,33 @@ function ConditionNode({
           <div key={i} className="toolbar">
             <Select
               aria-label="取值型別"
-              value={typeof v}
+              value={typeof v === "object" ? "param" : typeof v}
               options={[
                 { value: "string", label: "文字" },
                 { value: "number", label: "數值" },
                 { value: "boolean", label: "布林" },
+                { value: "param", label: "參數" },
               ]}
               onChange={(type) =>
                 setValue(
                   i,
-                  type === "number" ? Number(v) || 0 : type === "boolean" ? v === true || v === "true" : String(v),
+                  type === "param"
+                    ? { param: "" }
+                    : type === "number"
+                      ? Number(v) || 0
+                      : type === "boolean"
+                        ? v === true || v === "true"
+                        : String(v),
                 )
               }
             />
-            {typeof v === "number" ? (
+            {typeof v === "object" ? (
+              <Input
+                aria-label="參數編碼"
+                value={v.param}
+                onChange={(e) => setValue(i, { param: e.target.value })}
+              />
+            ) : typeof v === "number" ? (
               <InputNumber aria-label="數值" value={v} onChange={(n) => setValue(i, n ?? 0)} />
             ) : typeof v === "boolean" ? (
               <Select
@@ -244,7 +286,8 @@ export function ModelFields({
     () => (value && type === "entity" ? api.get<Dataset[]>("/datasets") : null),
     [!!value, type],
   );
-  if (!["entity", "attribute", "dimension", "metric", "rule"].includes(type)) return null;
+  if (!["model", "hierarchy", "concept", "entity", "attribute", "dimension", "metric", "rule"].includes(type))
+    return null;
   const spec = value ?? {};
   const set = (key: keyof InputSpec, v: unknown) => {
     const next = { ...spec, [key]: v };
@@ -252,7 +295,12 @@ export function ModelFields({
     onChange(next);
   };
   /** 根據字段建立可搜尋的枚舉或引用選擇器。 */
-  function select(label: string, key: keyof InputSpec, options: { value: string; label: string }[], multi = false) {
+  function select(
+    label: string,
+    key: keyof InputSpec,
+    options: { value: string; label: string }[],
+    multi = false,
+  ) {
     return (
       <Form.Item label={label}>
         <Select
@@ -288,6 +336,45 @@ export function ModelFields({
       />
     </Form.Item>
   );
+  /** 以表單驗證結構化值，僅將可解析的內容寫入 spec。 */
+  function jsonField(label: string, key: keyof InputSpec, allowText = false) {
+    const original = spec[key];
+    const parse = (v: string) =>
+      !v?.trim() ? undefined : allowText && !v.trim().startsWith("{") ? v : JSON.parse(v);
+    return (
+      <Form.Item
+        key={key}
+        name={["model_json", key]}
+        label={label}
+        preserve={false}
+        initialValue={
+          typeof original === "string" ? original : original == null ? "" : JSON.stringify(original, null, 2)
+        }
+        rules={[
+          {
+            validator: async (_, v) => {
+              try {
+                parse(v);
+              } catch {
+                throw new Error("請輸入有效的 JSON");
+              }
+            },
+          },
+        ]}
+      >
+        <Input.TextArea
+          autoSize
+          onChange={(e) => {
+            try {
+              set(key, parse(e.target.value));
+            } catch {
+              /* 保留編輯中的文字，交由表單標示。 */
+            }
+          }}
+        />
+      </Form.Item>
+    );
+  }
   return (
     <section className="model-section">
       <div className="toolbar">
@@ -302,8 +389,66 @@ export function ModelFields({
         <>
           <ErrorAlert error={terms.error ?? datasets.error} />
           <div className="model-fields">
+            {type === "model" && (
+              <>
+                {choices("模型種類", "model_kind", ["analytical", "entity"])}
+                {refs("事實實體", "fact_entity", ["entity"])}
+                {refs("模型指標", "metrics", ["metric"], true)}
+                {jsonField("角色與路徑", "roles")}
+                {jsonField("維度與操作矩陣", "dimensions")}
+              </>
+            )}
+            {type === "hierarchy" && (
+              <>
+                {jsonField("層級順序（由粗至細）", "levels")}
+                <Form.Item label="檢查一子一父">
+                  <Switch checked={spec.strict ?? true} onChange={(v) => set("strict", v)} />
+                </Form.Item>
+              </>
+            )}
+            {type === "concept" && (
+              <>
+                {choices("概念類別", "concept_kind", [
+                  "object",
+                  "event",
+                  "state",
+                  "classification",
+                  "quantitative",
+                  "process",
+                  "abstract",
+                ])}
+                {text("定義來源", "definition_source")}
+                {jsonField("納入條件", "inclusion", true)}
+                {jsonField("排除條件", "exclusion", true)}
+                {(["positive_examples", "negative_examples"] as const).map((k) => (
+                  <Form.Item key={k} label={k === "positive_examples" ? "正例" : "反例"}>
+                    <Select mode="tags" open={false} value={spec[k] ?? []} onChange={(v) => set(k, v)} />
+                  </Form.Item>
+                ))}
+              </>
+            )}
             {type === "entity" && (
               <>
+                {choices("實體類別", "entity_kind", [
+                  "master",
+                  "transaction",
+                  "event",
+                  "reference",
+                  "snapshot",
+                  "association",
+                  "virtual",
+                ])}
+                {choices("時間模式", "temporal_mode", ["static", "event", "effective_dated", "snapshot"])}
+                {refs("事件時間", "event_time_attr", ATTRS)}
+                {refs("快照時間", "snapshot_time_attr", ATTRS)}
+                {refs("有效起日", "valid_from_attr", ATTRS)}
+                {refs("有效迄日", "valid_to_attr", ATTRS)}
+                {refs("展示屬性", "display_attr", ATTRS)}
+                {text("時區", "timezone")}
+                {jsonField("備用鍵（JSON）", "alternate_keys")}
+                <Form.Item label="抽象實體">
+                  <Switch checked={spec.abstract} onChange={(v) => set("abstract", v)} />
+                </Form.Item>
                 {text("粒度", "grain", "每筆資料代表的對象")}
                 {select(
                   "主數據集",
@@ -316,9 +461,57 @@ export function ModelFields({
               <>
                 {refs("所屬實體", "entity", ["entity"])}
                 {type === "attribute" &&
-                  choices("屬性種類", "kind", ["identifier", "dimension", "measure", "time", "descriptive"])}
-                {choices("資料型別", "data_type", ["string", "integer", "decimal", "boolean", "date", "datetime"])}
+                  choices("屬性種類", "kind", [
+                    "identifier",
+                    "dimension",
+                    "measure",
+                    "time",
+                    "descriptive",
+                    "derived",
+                  ])}
+                {choices("資料型別", "data_type", [
+                  "string",
+                  "integer",
+                  "decimal",
+                  "boolean",
+                  "date",
+                  "datetime",
+                  "timestamp",
+                  "currency",
+                  "percentage",
+                ])}
                 {text("單位", "unit")}
+                {choices("敏感等級", "sensitivity", ["public", "internal", "confidential", "restricted"])}
+                {choices("允許操作", "capabilities", ["filter", "group", "sort"], true)}
+                {text("業務角色", "semantic_role")}
+                {text("展示格式", "display_format")}
+                {jsonField("值域（JSON）", "value_domain")}
+                {spec.kind === "derived" && text("衍生公式", "expression")}
+                <Form.Item label="可為空">
+                  <Select
+                    allowClear
+                    value={spec.nullable == null ? undefined : String(spec.nullable)}
+                    options={[
+                      { value: "true", label: "允許" },
+                      { value: "false", label: "禁止" },
+                    ]}
+                    onChange={(v) => set("nullable", v == null ? undefined : v === "true")}
+                  />
+                </Form.Item>
+                <Form.Item label="多值">
+                  <Switch checked={spec.multi_valued} onChange={(v) => set("multi_valued", v)} />
+                </Form.Item>
+                <Form.Item label="總位數">
+                  <InputNumber
+                    min={0}
+                    precision={0}
+                    value={spec.precision}
+                    onChange={(v) => set("precision", v)}
+                  />
+                </Form.Item>
+                <Form.Item label="小數位數">
+                  <InputNumber min={0} precision={0} value={spec.scale} onChange={(v) => set("scale", v)} />
+                </Form.Item>
                 {choices("時間粒度", "time_grains", GRAINS, true)}
                 <Form.Item label="主鍵">
                   <Checkbox checked={spec.is_key} onChange={(e) => set("is_key", e.target.checked)}>
@@ -333,9 +526,22 @@ export function ModelFields({
                   <Select
                     aria-label="指標種類"
                     value={spec.kind}
-                    options={["atomic", "derived", "composite"].map((v) => ({ value: v, label: modelLabel(v) }))}
+                    options={["atomic", "derived", "composite", "comparison"].map((v) => ({
+                      value: v,
+                      label: modelLabel(v),
+                    }))}
                     onChange={(kind) => {
-                      const { measure, aggregation, base, time_period, modifiers, formula, ...common } = spec;
+                      const {
+                        measure,
+                        aggregation,
+                        base,
+                        time_period,
+                        modifiers,
+                        formula,
+                        comparison,
+                        ratio,
+                        ...common
+                      } = spec;
                       onChange({ ...common, kind });
                     }}
                   />
@@ -343,7 +549,16 @@ export function ModelFields({
                 {spec.kind === "atomic" && (
                   <>
                     {refs("度量屬性", "measure", ATTRS)}
-                    {choices("聚合方式", "aggregation", ["sum", "count", "count_distinct", "avg", "min", "max"])}
+                    {choices("聚合方式", "aggregation", [
+                      "sum",
+                      "count",
+                      "count_distinct",
+                      "avg",
+                      "min",
+                      "max",
+                      "first",
+                      "last",
+                    ])}
                   </>
                 )}
                 {spec.kind === "derived" && (
@@ -354,7 +569,54 @@ export function ModelFields({
                   </>
                 )}
                 {spec.kind === "composite" && text("計算公式", "formula", "{pay_amount} / {pay_buyers}")}
-                {refs("分組維度", "dimensions", ATTRS, true)}
+                {spec.kind === "comparison" && (
+                  <>
+                    {refs("基礎指標", "base", ["metric"])}
+                    {jsonField("週期比較方式", "comparison")}
+                  </>
+                )}
+                {refs("時間錨點", "time_attr", ATTRS)}
+                {choices("空值策略", "null_policy", ["ignore", "as_zero"])}
+                {choices("除零策略", "zero_division", ["null", "zero", "error"])}
+                {refs("不可加維度", "non_additive_dimensions", ATTRS, true)}
+                <Form.Item label="分組維度">
+                  <Select
+                    mode="multiple"
+                    showSearch
+                    optionFilterProp="label"
+                    options={refOptions(terms.data ?? [], [...ATTRS, "hierarchy"])}
+                    value={spec.dimensions?.map((d) => (typeof d === "string" ? d : d.attr))}
+                    onChange={(keys: string[]) =>
+                      set(
+                        "dimensions",
+                        keys.map(
+                          (k) =>
+                            spec.dimensions?.find((d) => (typeof d === "string" ? d : d.attr) === k) ?? k,
+                        ),
+                      )
+                    }
+                  />
+                </Form.Item>
+                {spec.dimensions?.map((d, i) => {
+                  const attr = typeof d === "string" ? d : d.attr;
+                  return (
+                    <Form.Item key={attr} label={attr + " 的關係路徑"}>
+                      <Select
+                        mode="tags"
+                        open={false}
+                        value={typeof d === "string" ? [] : d.via}
+                        onChange={(via) =>
+                          set(
+                            "dimensions",
+                            spec.dimensions?.map((v, n) =>
+                              i === n ? (via.length ? { attr, via } : attr) : v,
+                            ),
+                          )
+                        }
+                      />
+                    </Form.Item>
+                  );
+                })}
                 {choices("可加性", "additivity", ["additive", "semi_additive", "non_additive"])}
                 {choices("預設時間粒度", "default_time_grain", GRAINS)}
                 {text("單位", "unit")}
@@ -364,13 +626,26 @@ export function ModelFields({
             )}
             {type === "rule" && (
               <>
-                {choices("規則種類", "kind", ["filter", "constraint"])}
+                {choices("規則種類", "kind", ["filter", "constraint", "classification"])}
+                {choices("執行方式", "execution_mode", [
+                  "documentation_only",
+                  "compile_to_filter",
+                  "quality_check",
+                ])}
+                {jsonField("參數宣告", "parameters")}
+                {text("解釋模板", "explanation")}
+                {spec.kind === "classification" && (
+                  <>
+                    {refs("分類目標", "target_attr", ATTRS)}
+                    {jsonField("決策表", "decision")}
+                  </>
+                )}
                 {refs("所屬實體", "entity", ["entity"])}
                 {spec.kind === "constraint" && choices("嚴重程度", "severity", ["error", "warning"])}
               </>
             )}
           </div>
-          {type === "rule" && (
+          {type === "rule" && spec.kind !== "classification" && (
             <Form.Item label="條件樹">
               <ConditionNode
                 terms={terms.data ?? []}

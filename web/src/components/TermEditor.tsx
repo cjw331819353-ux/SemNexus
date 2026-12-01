@@ -10,8 +10,21 @@ import { Impact } from "./TermVersions";
 
 type EditorValues = Pick<
   Term,
-  "name" | "definition" | "formula" | "name_en" | "owner" | "subject" | "code" | "domain" | "term_type"
-> & { aliases?: string[]; change_note?: string };
+  | "name"
+  | "definition"
+  | "formula"
+  | "name_en"
+  | "owner"
+  | "subject"
+  | "code"
+  | "domain"
+  | "term_type"
+  | "steward"
+  | "external_iri"
+  | "tags"
+  | "valid_from"
+  | "valid_to"
+> & { model_json?: Record<string, string>; scope_json?: string; aliases?: string[]; change_note?: string };
 export interface NewTerm {
   domain?: string;
   type?: TermType;
@@ -49,12 +62,27 @@ export default function TermEditor({
     setSaving(true);
     setError(undefined);
     try {
+      const { scope_json, model_json: _editorFields, ...fields } = v;
+      const scope = scope_json?.trim() ? JSON.parse(scope_json) : null;
       let saved: Term;
       if (term) {
         const patch: Record<string, unknown> = {};
-        for (const k of ["name", "name_en", "subject", "owner", "definition", "formula"] as const) {
+        for (const k of [
+          "name",
+          "name_en",
+          "subject",
+          "owner",
+          "definition",
+          "formula",
+          "steward",
+          "external_iri",
+          "valid_from",
+          "valid_to",
+        ] as const) {
           if ((term[k] ?? "") !== (v[k] ?? "")) patch[k] = v[k] || null;
         }
+        if (JSON.stringify(v.tags ?? []) !== JSON.stringify(term.tags ?? [])) patch.tags = v.tags ?? [];
+        if (JSON.stringify(scope) !== JSON.stringify(term.scope ?? null)) patch.scope = scope;
         if (JSON.stringify(spec) !== JSON.stringify(initial)) patch.spec = spec;
         if ((v.change_note ?? "") !== (note ?? "")) patch.change_note = v.change_note;
         if (!Object.keys(patch).length) {
@@ -64,7 +92,7 @@ export default function TermEditor({
         saved = await api.patch<Term>(`/terms/${term.id}`, patch);
       } else {
         saved = await api.post<Term>("/terms", {
-          ...v,
+          ...fields, scope,
           spec: spec ?? undefined,
           aliases: (v.aliases ?? []).map((text) => ({ text })),
         });
@@ -90,14 +118,26 @@ export default function TermEditor({
       <Form
         layout="vertical"
         form={form}
-        initialValues={term ? { ...term, change_note: note } : { term_type: type, domain }}
+        initialValues={
+          term
+            ? {
+                ...term,
+                scope_json: term.scope ? JSON.stringify(term.scope, null, 2) : "",
+                change_note: note,
+              }
+            : { term_type: type, domain }
+        }
         onFinish={save}
       >
         {term && <Impact id={term.id} />}
         <ErrorAlert error={error} />
         <div className="model-fields">
           <Form.Item label="業務域" name="domain" rules={[{ required: true }]}>
-            {term ? <Input disabled /> : <DomainSelect onChange={() => form.setFieldValue("subject", undefined)} />}
+            {term ? (
+              <Input disabled />
+            ) : (
+              <DomainSelect onChange={() => form.setFieldValue("subject", undefined)} />
+            )}
           </Form.Item>
           <Form.Item label="主題域" name="subject">
             <SubjectSelect domain={domain} />
@@ -121,6 +161,24 @@ export default function TermEditor({
           </Form.Item>
           <Form.Item label="負責人" name="owner">
             <Input />
+          </Form.Item>
+          <Form.Item label="治理負責人" name="steward">
+            <Input maxLength={128} />
+          </Form.Item>
+          <Form.Item label="外部 IRI" name="external_iri">
+            <Input />
+          </Form.Item>
+          <Form.Item label="生效日" name="valid_from">
+            <Input type="date" />
+          </Form.Item>
+          <Form.Item label="到期日" name="valid_to">
+            <Input type="date" />
+          </Form.Item>
+          <Form.Item label="標籤" name="tags">
+            <Select mode="tags" open={false} />
+          </Form.Item>
+          <Form.Item label="適用與排除範圍（JSON）" name="scope_json">
+            <Input.TextArea autoSize placeholder='{"applicable":"已付款訂單"}' />
           </Form.Item>
           <Form.Item label="英文名" name="name_en">
             <Input />

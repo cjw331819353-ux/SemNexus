@@ -69,20 +69,51 @@ function Console({ account, logout }: { account: Account; logout: () => Promise<
   </>;
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Layout.Sider className="console-sider" width={224} theme="light" style={{ borderRight: "1px solid var(--border)" }}>
+      <Layout.Sider
+        className="console-sider"
+        width={224}
+        theme="light"
+        style={{ borderRight: "1px solid var(--border)" }}
+      >
         {navigation}
       </Layout.Sider>
-      <Drawer title="導覽" open={mobileNav} placement="left" width={245} onClose={() => setMobileNav(false)} styles={{ body: { padding: 0 } }}>{navigation}</Drawer>
+      <Drawer
+        title="導覽"
+        open={mobileNav}
+        placement="left"
+        width={245}
+        onClose={() => setMobileNav(false)}
+        styles={{ body: { padding: 0 } }}
+      >
+        {navigation}
+      </Drawer>
       <Layout>
-        <Layout.Header className="console-header"
-          style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, padding: "0 24px" }}
+        <Layout.Header
+          className="console-header"
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            alignItems: "center",
+            gap: 12,
+            padding: "0 24px",
+          }}
         >
-          <Button className="mobile-menu-button" aria-label="開啟導覽" icon={<MenuOutlined />} onClick={() => setMobileNav(true)} />
+          <Button
+            className="mobile-menu-button"
+            aria-label="開啟導覽"
+            icon={<MenuOutlined />}
+            onClick={() => setMobileNav(true)}
+          />
           <Button aria-label="API 文檔" icon={<FileTextOutlined />} href="/docs" target="_blank">
             <span className="console-docs-label">API 文檔</span>
           </Button>
-          <Space className="account-identity"><span className="account-name">{account.display_name}</span><Tag>{roles[account.role]}</Tag></Space>
-          <Button icon={<LogoutOutlined />} onClick={logout}>登出</Button>
+          <Space className="account-identity">
+            <span className="account-name">{account.display_name}</span>
+            <Tag>{roles[account.role]}</Tag>
+          </Space>
+          <Button icon={<LogoutOutlined />} onClick={logout}>
+            登出
+          </Button>
         </Layout.Header>
         <Layout.Content>
           <Routes>
@@ -90,11 +121,27 @@ function Console({ account, logout }: { account: Account; logout: () => Promise<
             <Route path="/playground" element={<PlaygroundPage />} />
             <Route path="/terms" element={<TermsPage role={account.role} />} />
             <Route path="/models" element={<EntityModels writable={account.role !== "reader"} />} />
-            <Route path="/releases" element={<Releases reviewer={account.role === "reviewer" || account.role === "admin"} />} />
+            <Route
+              path="/releases"
+              element={<Releases reviewer={account.role === "reviewer" || account.role === "admin"} />}
+            />
             <Route path="/domains" element={<DomainsPage />} />
-            <Route path="/datasources" element={<DataSourcesPage canConfigure={account.role === "admin"} />} />
-            {account.role === "admin" && <Route path="/accounts" element={<Accounts currentID={account.id} />} />}
-            <Route path="/import" element={<ImportPage writable={account.role !== "reader"} />} />
+            <Route
+              path="/datasources"
+              element={<DataSourcesPage canConfigure={account.role === "admin"} />}
+            />
+            {account.role === "admin" && (
+              <Route path="/accounts" element={<Accounts currentID={account.id} />} />
+            )}
+            <Route
+              path="/import"
+              element={
+                <ImportPage
+                  writable={account.role !== "reader"}
+                  reviewer={account.role === "admin" || account.role === "reviewer"}
+                />
+              }
+            />
             <Route path="/suggestions" element={<SuggestionsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

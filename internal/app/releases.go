@@ -21,15 +21,17 @@ var ReleaseTagPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 
 // ReleaseOut 發布摘要。
 type ReleaseOut struct {
-	ID        int64     `json:"id"`
-	Domain    string    `json:"domain"`
-	Tag       string    `json:"tag"`
-	Ref       string    `json:"ref"` // domain@tag
-	Notes     *string   `json:"notes"`
-	Status    string    `json:"status"`
-	CreatedBy *string   `json:"created_by"`
-	CreatedAt time.Time `json:"created_at"`
-	ItemCount int       `json:"item_count"`
+	Current     bool      `json:"current"`
+	ContentHash *string   `json:"content_hash"`
+	ID          int64     `json:"id"`
+	Domain      string    `json:"domain"`
+	Tag         string    `json:"tag"`
+	Ref         string    `json:"ref"` // domain@tag
+	Notes       *string   `json:"notes"`
+	Status      string    `json:"status"`
+	CreatedBy   *string   `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	ItemCount   int       `json:"item_count"`
 }
 
 // ReleaseItemOut 發布中的一個對象版本。
@@ -64,6 +66,7 @@ type ReleaseDiffOut struct {
 
 // ManifestOut 發布清單：凍結的全部快照，供 Git 存檔與下游分析引擎讀取。
 type ManifestOut struct {
+	ContentHash     *string           `json:"content_hash" yaml:"content_hash"`
 	Domain          string            `json:"domain" yaml:"domain"`
 	Release         string            `json:"release" yaml:"release"`
 	Notes           *string           `json:"notes" yaml:"notes"`
@@ -73,19 +76,19 @@ type ManifestOut struct {
 }
 
 const releaseSelect = `SELECT r.id, d.code, r.tag, d.code || '@' || r.tag, r.notes, r.status, r.created_by, r.created_at,
-	(SELECT count(*) FROM release_item i WHERE i.release_id = r.id)
+	coalesce(d.active_release_id=r.id,false), (SELECT count(*) FROM release_item i WHERE i.release_id = r.id),r.content_hash
 	FROM semantic_release r JOIN business_domain d ON d.id = r.domain_id`
 
 // scanRelease 讀取一行發布摘要。
 func scanRelease(row pgx.Row) (*ReleaseOut, error) {
 	r := &ReleaseOut{}
-	err := row.Scan(&r.ID, &r.Domain, &r.Tag, &r.Ref, &r.Notes, &r.Status, &r.CreatedBy, &r.CreatedAt, &r.ItemCount)
+	err := row.Scan(&r.ID, &r.Domain, &r.Tag, &r.Ref, &r.Notes, &r.Status, &r.CreatedBy, &r.CreatedAt, &r.Current, &r.ItemCount, &r.ContentHash)
 	return r, err
 }
 
 // getRelease 按業務域與標籤讀取發布，不存在返回 404。
 func (s *Service) getRelease(ctx context.Context, tx pgx.Tx, domainCode, tag string) (*ReleaseOut, error) {
-	r, err := scanRelease(tx.QueryRow(ctx, releaseSelect+` WHERE d.code = $1 AND r.tag = $2`, domainCode, tag))
+	r, err := scanRelease(tx.QueryRow(ctx, releaseSelect+` WHERE d.code=$1 AND CASE WHEN $2::text='current' THEN r.id=d.active_release_id ELSE r.tag=$2 END`, domainCode, tag))
 	if store.IsNoRows(err) {
 		if _, derr := s.GetDomain(ctx, tx, domainCode); derr != nil {
 			return nil, derr
@@ -113,6 +116,9 @@ func (s *Service) CreateRelease(ctx context.Context, tx pgx.Tx, actor domain.Pri
 	}
 	if len(ids) == 0 {
 		return nil, domain.Conflict("業務域 %s 沒有已發布的術語，不能創建發布", domainCode)
+	}
+	if tag == "current" {
+		return nil, domain.Invalid("current 為保留標籤")
 	}
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO semantic_release (domain_id, tag, notes, created_by) VALUES ($1, $2, $3, $4)
@@ -144,7 +150,15 @@ func (s *Service) CreateRelease(ctx context.Context, tx pgx.Tx, actor domain.Pri
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "UPDATE semantic_release SET entity_relations=$2 WHERE id=$1", id, rels); err != nil {
+	var hashes []string
+	if err := tx.QueryRow(ctx, `SELECT array_agg(v.content_hash::text ORDER BY i.term_id) FROM release_item i JOIN term_version v USING(term_id,version) WHERE release_id=$1`, id).Scan(&hashes); err != nil {
+		return nil, err
+	}
+	hash, err := domain.CanonicalHash(map[string]any{"domain": domainCode, "terms": hashes, "entity_relations": rels})
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE semantic_release SET entity_relations=$2,content_hash=$3 WHERE id=$1", id, rels, hash); err != nil {
 		return nil, err
 	}
 	if err := audit(ctx, tx, actor, "create", "release", &id, map[string]any{"domain": domainCode, "tag": tag}); err != nil {
@@ -203,8 +217,15 @@ func (s *Service) GetRelease(ctx context.Context, tx pgx.Tx, domainCode, tag str
 
 // RetireRelease 把發布標記為停用（reviewer）；停用的發布仍可讀取，但不再推薦消費方使用。
 func (s *Service) RetireRelease(ctx context.Context, tx pgx.Tx, actor domain.Principal, domainCode, tag string) (*ReleaseDetailOut, error) {
+	// 與啟用操作共用域鎖，避免尚未啟用的標籤在退役期間被另一交易切為現用。
+	if _, err := tx.Exec(ctx, "SELECT id FROM business_domain WHERE code=$1 FOR UPDATE", domainCode); err != nil {
+		return nil, err
+	}
 	r, err := s.getRelease(ctx, tx, domainCode, tag)
 	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE business_domain SET active_release_id=NULL WHERE code=$1 AND active_release_id=$2", domainCode, r.ID); err != nil {
 		return nil, err
 	}
 	if r.Status == "retired" {
@@ -330,7 +351,7 @@ func (s *Service) Manifest(ctx context.Context, tx pgx.Tx, domainCode, tag strin
 	if terms == nil {
 		terms = []map[string]any{}
 	}
-	out := &ManifestOut{Domain: domainCode, Release: r.Tag, Notes: r.Notes, CreatedAt: r.CreatedAt, Terms: terms}
+	out := &ManifestOut{ContentHash: r.ContentHash, Domain: domainCode, Release: r.Tag, Notes: r.Notes, CreatedAt: r.CreatedAt, Terms: terms}
 	err = tx.QueryRow(ctx, "SELECT entity_relations FROM semantic_release WHERE id=$1", r.ID).Scan(&out.EntityRelations)
 	return out, err
 }
@@ -347,6 +368,10 @@ func ParseReleaseRef(ref string) (string, string, error) {
 // TermInRelease 按發布讀取術語的凍結快照：返回快照中的術語對象，並附上 version 與 release；
 // 術語不在該發布中返回 404。
 func (s *Service) TermInRelease(ctx context.Context, tx pgx.Tx, id int64, ref string) (map[string]any, error) {
+	ref, err := releaseForIDs(ctx, tx, ref, []int64{id})
+	if err != nil {
+		return nil, err
+	}
 	d, tag, err := ParseReleaseRef(ref)
 	if err != nil {
 		return nil, err

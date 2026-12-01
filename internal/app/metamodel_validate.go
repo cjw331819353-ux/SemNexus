@@ -23,28 +23,32 @@ type Issue struct {
 
 // ValidationOut 是 :validate 的結果。
 type ValidationOut struct {
-	TermID  int64   `json:"term_id"`
-	Valid   bool    `json:"valid"`
-	Issues  []Issue `json:"issues"`
-	Modeled bool    `json:"modeled"` // 是否有結構化定義；未建模的舊術語不做元模型校驗
+	TermID   int64   `json:"term_id"`
+	Valid    bool    `json:"valid"`
+	Warnings []Issue `json:"warnings,omitempty"`
+	Issues   []Issue `json:"issues"`
+	Modeled  bool    `json:"modeled"` // 是否有結構化定義；未建模的舊術語不做元模型校驗
 }
 
 // checker 在一次校驗中緩存讀過的術語與詳情，避免重複查詢。
 type checker struct {
-	ctx     context.Context
-	tx      pgx.Tx
-	terms   map[int64]*metaTerm
-	attrs   map[int64]*attrDef
-	metrics map[int64]*metricDef
-	edges   map[int64][]int64 // 實體 → 沿 many_to_one / one_to_one 可直接到達的實體
-	dims    map[int64][]int64 // 指標的有效可用維度（memo）
-	issues  []Issue
+	ctx           context.Context
+	tx            pgx.Tx
+	terms         map[int64]*metaTerm
+	attrs         map[int64]*attrDef
+	entities      map[int64]*entityDef
+	metrics       map[int64]*metricDef
+	pathsByEntity map[int64]map[int64][][]string
+	edges         map[int64][]relationStep // 實體 → 沿 many_to_one / one_to_one 可直接到達的實體
+	dims          map[int64][]int64        // 指標的有效可用維度（memo）
+	warnings      []Issue
+	issues        []Issue
 }
 
 // newChecker 構造校驗器。
 func newChecker(ctx context.Context, tx pgx.Tx) *checker {
 	return &checker{ctx: ctx, tx: tx, terms: map[int64]*metaTerm{}, attrs: map[int64]*attrDef{},
-		metrics: map[int64]*metricDef{}, dims: map[int64][]int64{}}
+		entities: map[int64]*entityDef{}, metrics: map[int64]*metricDef{}, dims: map[int64][]int64{}}
 }
 
 // add 記錄一條問題。
@@ -83,6 +87,18 @@ func (c *checker) attr(id int64) (*attrDef, error) {
 	return a, err
 }
 
+// entity 在一次校驗內共用實體詳情，亦記住尚未建模的結果。
+func (c *checker) entity(id int64) (*entityDef, error) {
+	if e, ok := c.entities[id]; ok {
+		return e, nil
+	}
+	e, err := loadEntityDef(c.ctx, c.tx, id)
+	if err == nil {
+		c.entities[id] = e
+	}
+	return e, err
+}
+
 // metric 讀取指標詳情（緩存）；未建模返回 nil。
 func (c *checker) metric(id int64) (*metricDef, error) {
 	if m, ok := c.metrics[id]; ok {
@@ -96,44 +112,15 @@ func (c *checker) metric(id int64) (*metricDef, error) {
 // reachable 返回從實體出發、沿 many_to_one / one_to_one 方向可到達的實體集合（含自身）。
 // 只沿這個方向關聯不會把一行擴展成多行，因此指標的維度、規則的條件只能取自可到達的實體。
 func (c *checker) reachable(entity int64) (map[int64]bool, error) {
-	if c.edges == nil {
-		c.edges = map[int64][]int64{}
-		rows, err := c.tx.Query(c.ctx, `SELECT from_entity_id, to_entity_id, cardinality FROM entity_relation`)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var from, to int64
-			var card string
-			if err := rows.Scan(&from, &to, &card); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if card == "many_to_one" || card == "one_to_one" {
-				c.edges[from] = append(c.edges[from], to)
-			}
-			if card == "one_to_many" || card == "one_to_one" {
-				c.edges[to] = append(c.edges[to], from)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
+	paths, err := c.paths(entity)
+	if err != nil {
+		return nil, err
 	}
-	seen := map[int64]bool{entity: true}
-	queue := []int64{entity}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, next := range c.edges[cur] {
-			if !seen[next] {
-				seen[next] = true
-				queue = append(queue, next)
-			}
-		}
+	out := map[int64]bool{}
+	for id := range paths {
+		out[id] = true
 	}
-	return seen, nil
+	return out, nil
 }
 
 // attrEntity 返回屬性所屬實體；屬性未建模或未指定實體時返回 nil。
@@ -156,7 +143,7 @@ func (c *checker) metricEntity(id int64, depth int) (*int64, error) {
 		if m.Measure != nil {
 			return c.attrEntity(*m.Measure)
 		}
-	case "derived":
+	case "derived", "comparison":
 		if m.Base != nil {
 			return c.metricEntity(*m.Base, depth+1)
 		}
@@ -173,10 +160,13 @@ func (c *checker) effectiveDims(id int64, depth int) ([]int64, error) {
 	if err != nil || m == nil || depth > 16 {
 		return []int64{}, err
 	}
-	out := m.Dimensions
+	out, _, err := c.expandedDims(m)
+	if err != nil {
+		return nil, err
+	}
 	if len(out) == 0 {
 		switch m.Kind {
-		case "derived":
+		case "derived", "comparison":
 			if m.Base != nil {
 				if out, err = c.effectiveDims(*m.Base, depth+1); err != nil {
 					return nil, err
@@ -234,6 +224,12 @@ func (s *Service) ValidateTerm(ctx context.Context, tx pgx.Tx, id int64) (*Valid
 	c.terms[id] = t
 	out := &ValidationOut{TermID: id}
 	switch domain.SpecKind(t.TermType) {
+	case "model":
+		out.Modeled, err = c.checkAnalysisModel(id)
+	case "hierarchy":
+		out.Modeled, err = c.checkHierarchy(id)
+	case "concept":
+		err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM concept_def WHERE term_id=$1)", id).Scan(&out.Modeled)
 	case "entity":
 		out.Modeled, err = c.checkEntity(t)
 	case "attribute":
@@ -252,6 +248,10 @@ func (s *Service) ValidateTerm(ctx context.Context, tx pgx.Tx, id int64) (*Valid
 	if err != nil {
 		return nil, err
 	}
+	if err := c.checkDrift(id); err != nil {
+		return nil, err
+	}
+	out.Warnings = c.warnings
 	out.Issues = c.issues
 	if out.Issues == nil {
 		out.Issues = []Issue{}
@@ -262,7 +262,7 @@ func (s *Service) ValidateTerm(ctx context.Context, tx pgx.Tx, id int64) (*Valid
 
 // checkEntity 實體：只要有詳情或有屬性指向它，就必須至少有一個主鍵屬性。
 func (c *checker) checkEntity(t *metaTerm) (bool, error) {
-	def, err := loadEntityDef(c.ctx, c.tx, t.ID)
+	def, err := c.entity(t.ID)
 	if err != nil {
 		return false, err
 	}
@@ -273,6 +273,11 @@ func (c *checker) checkEntity(t *metaTerm) (bool, error) {
 	}
 	if def == nil && attrs == 0 {
 		return false, nil
+	}
+	if def != nil {
+		if err := c.checkEntityRoles(t.ID, def); err != nil {
+			return false, err
+		}
 	}
 	if keys == 0 {
 		c.add("spec.keys", "實體至少需要一個主鍵屬性（is_key=true 的屬性）")
@@ -299,7 +304,7 @@ func (c *checker) checkAttribute(t *metaTerm) (bool, error) {
 	if a.DataType == nil {
 		c.add("spec.data_type", "必須指定數據類型")
 	}
-	if a.Kind == "time" && a.DataType != nil && *a.DataType != "date" && *a.DataType != "datetime" {
+	if a.Kind == "time" && a.DataType != nil && *a.DataType != "date" && *a.DataType != "datetime" && *a.DataType != "timestamp" {
 		c.add("spec.data_type", "時間屬性的數據類型必須是 date 或 datetime")
 	}
 	if a.Kind != "time" && len(a.TimeGrains) > 0 {
@@ -307,6 +312,9 @@ func (c *checker) checkAttribute(t *metaTerm) (bool, error) {
 	}
 	if a.IsKey && a.Kind != "identifier" {
 		c.add("spec.is_key", "主鍵屬性的種類必須是 identifier")
+	}
+	if err := c.checkAttributeSemantics(t.ID, a); err != nil {
+		return false, err
 	}
 	if a.Entity != nil {
 		if err := c.checkAttributeBindings(t, *a.Entity); err != nil {
@@ -367,6 +375,15 @@ func (c *checker) checkMetric(t *metaTerm) (bool, error) {
 			return false, err
 		}
 	}
+	if m.Kind == "comparison" {
+		entity, err = c.metricEntity(t.ID, 0)
+		if err != nil {
+			return true, err
+		}
+	}
+	if err := c.checkPolicies(t.ID, m, entity); err != nil {
+		return true, err
+	}
 	return true, c.checkDims(t, m, entity)
 }
 
@@ -388,6 +405,13 @@ func (c *checker) checkAtomic(m *metricDef) (*int64, error) {
 	if a == nil || a.Entity == nil {
 		c.add("spec.measure", "度量屬性 %s 尚未建模（缺少所屬實體）", c.name(*m.Measure))
 		return nil, nil
+	}
+	e, err := c.entity(*a.Entity)
+	if err != nil {
+		return nil, err
+	}
+	if e != nil && e.Abstract {
+		c.add("spec.measure", "抽象實體不可作為原子指標的度量實體")
 	}
 	if m.Aggregation != nil {
 		agg := *m.Aggregation
@@ -442,7 +466,7 @@ func (c *checker) checkDerived(t *metaTerm, m *metricDef) (*int64, error) {
 		switch {
 		case r == nil:
 			c.add(path, "規則 %s 尚未建模", c.name(ruleID))
-		case r.Kind != "filter":
+		case r.Mode != "compile_to_filter" || r.Kind == "classification":
 			c.add(path, "修飾規則必須是 filter 規則：%s 是 %s", c.name(ruleID), r.Kind)
 		case r.Entity != nil && reach != nil && !reach[*r.Entity]:
 			c.add(path, "規則 %s 作用於實體 %s，從指標主體 %s 不可到達", c.name(ruleID), c.name(*r.Entity), c.name(*entity))
@@ -478,6 +502,19 @@ func (c *checker) checkDims(t *metaTerm, m *metricDef, entity *int64) error {
 	if len(m.Dimensions) == 0 {
 		return nil
 	}
+	dims, via, err := c.expandedDims(m)
+	if err != nil {
+		return err
+	}
+	for i, id := range dims {
+		a, err := c.attr(id)
+		if err != nil {
+			return err
+		}
+		if a != nil && !a.groupable() {
+			c.add(fmt.Sprintf("spec.dimensions[%d]", i), "屬性未開放 group")
+		}
+	}
 	if m.Kind == "atomic" {
 		if entity == nil {
 			return nil
@@ -486,11 +523,16 @@ func (c *checker) checkDims(t *metaTerm, m *metricDef, entity *int64) error {
 		if err != nil {
 			return err
 		}
-		for i, dim := range m.Dimensions {
+		for i, dim := range dims {
 			path := fmt.Sprintf("spec.dimensions[%d]", i)
 			owner, err := c.attrEntity(dim)
 			if err != nil {
 				return err
+			}
+			if owner != nil && reach[*owner] {
+				if err := c.checkPath(*entity, *owner, via[dim], path); err != nil {
+					return err
+				}
 			}
 			switch {
 			case owner == nil:
@@ -506,7 +548,7 @@ func (c *checker) checkDims(t *metaTerm, m *metricDef, entity *int64) error {
 	if err != nil {
 		return err
 	}
-	for i, dim := range m.Dimensions {
+	for i, dim := range dims {
 		if !slices.Contains(upstream, dim) {
 			c.add(fmt.Sprintf("spec.dimensions[%d]", i), "維度 %s 不在上游指標的可用維度中", c.name(dim))
 		}
@@ -526,6 +568,12 @@ func (c *checker) checkRule(t *metaTerm) (bool, error) {
 	}
 	if r.Entity == nil {
 		c.add("spec.entity", "必須指定規則作用的實體")
+	}
+	if err := c.checkDecision(r); err != nil {
+		return true, err
+	}
+	if r.Kind == "classification" {
+		return true, nil
 	}
 	if r.Condition == nil {
 		c.add("spec.condition", "必須指定條件")
@@ -555,13 +603,31 @@ func (c *checker) checkRule(t *metaTerm) (bool, error) {
 			c.add(path+".attr", "屬性 %s 尚未建模（缺少所屬實體）", c.name(id))
 			return nil
 		}
+		if r.Entity != nil && reach[*a.Entity] {
+			if err := c.checkPath(*r.Entity, *a.Entity, leaf.Via, path+".via"); err != nil {
+				return err
+			}
+		}
 		if reach != nil && !reach[*a.Entity] {
 			c.add(path+".attr", "屬性 %s 屬於實體 %s，從規則實體 %s 不可到達", c.name(id), c.name(*a.Entity), c.name(*r.Entity))
 		}
 		if a.DataType != nil {
+			members, err := c.enumValues(id, a)
+			if err != nil {
+				return err
+			}
 			for i, v := range leaf.Values {
+				if p, ok := v.(map[string]any); ok {
+					code, _ := p["param"].(string)
+					if len(p) != 1 || !slices.ContainsFunc(r.Parameters, func(x domain.Parameter) bool { return x.Code == code && x.Type == *a.DataType }) {
+						c.add(path, "參數未宣告或型別錯誤：%s", code)
+					}
+					continue
+				}
 				if !domain.ValueFits(*a.DataType, leaf.Op, v) {
 					c.add(fmt.Sprintf("%s.values[%d]", path, i), "取值 %v 不符合屬性 %s 的數據類型 %s", v, c.name(id), *a.DataType)
+				} else if leaf.Op != "like" && !a.ValueDomain.Contains(*a.DataType, v, members) {
+					c.add(fmt.Sprintf("%s.values[%d]", path, i), "取值 %v 超出屬性值域", v)
 				}
 			}
 		}
@@ -638,8 +704,13 @@ func (s *Service) requireValid(ctx context.Context, tx pgx.Tx, id int64) error {
 	if err != nil || v.Valid {
 		return err
 	}
-	msgs := make([]string, 0, len(v.Issues))
-	for _, i := range v.Issues {
+	return validationError(v.Issues)
+}
+
+// validationError 將阻擋提交或匯入的校驗問題連同欄位位置回傳給作者。
+func validationError(issues []Issue) error {
+	msgs := make([]string, 0, len(issues))
+	for _, i := range issues {
 		msgs = append(msgs, i.Path+": "+i.Message)
 	}
 	return domain.Invalid("元模型校驗未通過：%s", strings.Join(msgs, "; "))

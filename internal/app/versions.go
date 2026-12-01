@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,16 +43,18 @@ type RevisionBrief struct {
 
 // RevisionOut 是 GET /terms/{id}/revision 的結果：修訂狀態、相對當前發布版的差異、以及生效後的預覽。
 type RevisionOut struct {
-	TermID      int64           `json:"term_id"`
-	Status      string          `json:"status"`
-	BaseVersion int             `json:"base_version"`
-	ChangeNote  *string         `json:"change_note"`
-	CreatedBy   *string         `json:"created_by"`
-	UpdatedBy   *string         `json:"updated_by"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
-	Changes     []domain.Change `json:"changes"`
-	Preview     *TermOut        `json:"preview"`
+	Aliases         []*AliasBindingOut    `json:"aliases,omitempty"`
+	EntityRelations *[]*EntityRelationOut `json:"entity_relations,omitempty"`
+	TermID          int64                 `json:"term_id"`
+	Status          string                `json:"status"`
+	BaseVersion     int                   `json:"base_version"`
+	ChangeNote      *string               `json:"change_note"`
+	CreatedBy       *string               `json:"created_by"`
+	UpdatedBy       *string               `json:"updated_by"`
+	CreatedAt       time.Time             `json:"created_at"`
+	UpdatedAt       time.Time             `json:"updated_at"`
+	Changes         []domain.Change       `json:"changes"`
+	Preview         *TermOut              `json:"preview"`
 }
 
 // loadRevision 讀取術語的待審修訂；沒有返回 nil。
@@ -72,6 +75,23 @@ func loadRevision(ctx context.Context, tx pgx.Tx, id int64) (*revisionRow, error
 
 // mergePatch 把後一次修改疊加到累積的修訂上：後出現的字段覆蓋先前的值。
 func mergePatch(a, b TermPatch) TermPatch {
+	if len(b.Aliases) > 0 {
+		for _, v := range b.Aliases {
+			a.Aliases = slices.DeleteFunc(a.Aliases, func(x AliasIn) bool {
+				return x.Text == v.Text && eqStr(x.ScopeDomain, v.ScopeDomain) && eqStr(x.ScopeSubject, v.ScopeSubject)
+			})
+			a.Aliases = append(a.Aliases, v)
+		}
+	}
+	if b.Relations != nil {
+		a.Relations = b.Relations
+	}
+	a.Governance.apply(b.Governance, b.GovernanceKeys)
+	for _, k := range b.GovernanceKeys {
+		if !slices.Contains(a.GovernanceKeys, k) {
+			a.GovernanceKeys = append(a.GovernanceKeys, k)
+		}
+	}
 	if b.SetSubject {
 		a.Subject, a.SetSubject = b.Subject, true
 	}
@@ -236,6 +256,16 @@ func (s *Service) GetRevision(ctx context.Context, tx pgx.Tx, actor domain.Princ
 	err = s.trialApply(ctx, tx, actor, base, rev.Patch, func(sp pgx.Tx) error {
 		var err error
 		out.Preview, err = s.TermWithSpec(ctx, sp, id)
+		if err == nil && len(rev.Patch.Aliases) > 0 {
+			out.Aliases, err = s.ListAliases(ctx, sp, id)
+		}
+		if err == nil && rev.Patch.Relations != nil {
+			rels, e := entityRelationsOut(ctx, sp, *rev.Patch.Relations)
+			if e != nil {
+				return e
+			}
+			out.EntityRelations = &rels
+		}
 		return err
 	})
 	if err != nil {
@@ -244,6 +274,32 @@ func (s *Service) GetRevision(ctx context.Context, tx pgx.Tx, actor domain.Princ
 	out.Preview.Revision = nil
 	current.Revision = nil
 	out.Changes, err = domain.DiffJSON(current, out.Preview, "revision")
+	if err == nil && out.Aliases != nil {
+		v, e := s.ListAliases(ctx, tx, id)
+		if e != nil {
+			return nil, e
+		}
+		changes, e := domain.DiffJSON(map[string]any{"aliases": aliasContents(v)}, map[string]any{"aliases": aliasContents(out.Aliases)})
+		if e != nil {
+			return nil, e
+		}
+		out.Changes = append(out.Changes, changes...)
+	}
+	if err == nil && out.EntityRelations != nil {
+		rows, e := queryEntityRelations(ctx, tx, "WHERE from_entity_id=$1", id)
+		if e != nil {
+			return nil, e
+		}
+		old, e := entityRelationsOut(ctx, tx, rows)
+		if e != nil {
+			return nil, e
+		}
+		changes, e := domain.DiffJSON(map[string]any{"entity_relations": old}, map[string]any{"entity_relations": out.EntityRelations})
+		if e != nil {
+			return nil, e
+		}
+		out.Changes = append(out.Changes, changes...)
+	}
 	return out, err
 }
 
@@ -290,7 +346,7 @@ func (s *Service) snapshot(ctx context.Context, tx pgx.Tx, id int64) (map[string
 	for _, a := range aliases {
 		if a.Status == "published" {
 			published = append(published, map[string]any{"text": a.Text, "alias_type": a.AliasType,
-				"scope_domain": a.ScopeDomain, "scope_subject": a.ScopeSubject, "weight": a.Weight})
+				"scope_domain": a.ScopeDomain, "scope_subject": a.ScopeSubject, "weight": a.Weight, "locale": a.Locale, "ambiguous": a.Ambiguous, "clarification": a.Clarification})
 		}
 	}
 	fields, err := fieldBindingRows(ctx, tx, `b.term_id = $1`, id)
@@ -319,8 +375,20 @@ func (s *Service) snapshot(ctx context.Context, tx pgx.Tx, id int64) (map[string
 	for _, r := range relOut {
 		relations = append(relations, map[string]any{"to": r.To, "rel_type": r.RelType, "props": r.Props})
 	}
-	return map[string]any{"term": t, "aliases": published, "field_bindings": fields, "value_mappings": values,
-		"relations": relations}, nil
+	snap := map[string]any{"term": t, "aliases": published, "field_bindings": fields, "value_mappings": values,
+		"relations": relations}
+	if t.TermType == "entity" {
+		rows, err := queryEntityRelations(ctx, tx, "WHERE from_entity_id=$1", t.ID)
+		if err != nil {
+			return nil, err
+		}
+		out, err := entityRelationsOut(ctx, tx, rows)
+		if err != nil {
+			return nil, err
+		}
+		snap["entity_relations"] = out
+	}
+	return snap, nil
 }
 
 // recordVersion 為當前版本寫一次快照，並行補記不覆蓋已被發布引用的歷史。
@@ -329,9 +397,13 @@ func (s *Service) recordVersion(ctx context.Context, tx pgx.Tx, id int64, note *
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO term_version (term_id, version, snapshot, change_note, approved_by)
-		SELECT id, version, $2, $3, $4 FROM term WHERE id = $1
-		ON CONFLICT (term_id, version) DO NOTHING`, id, snap, note, actor)
+	hash, err := domain.CanonicalHash(snap)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO term_version (term_id, version, snapshot, change_note, approved_by,content_hash)
+		SELECT id, version, $2, $3, $4,$5 FROM term WHERE id = $1
+		ON CONFLICT (term_id, version) DO NOTHING`, id, snap, note, actor, hash)
 	return err
 }
 
@@ -348,15 +420,31 @@ func (s *Service) ensureVersion(ctx context.Context, tx pgx.Tx, id int64, actor 
 			return 0, err
 		}
 	}
+	if exists {
+		var raw json.RawMessage
+		err := tx.QueryRow(ctx, "SELECT snapshot FROM term_version WHERE term_id=$1 AND version=$2 AND content_hash IS NULL", id, version).Scan(&raw)
+		if err == nil {
+			hash, err := domain.CanonicalHash(raw)
+			if err != nil {
+				return 0, err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE term_version SET content_hash=$3 WHERE term_id=$1 AND version=$2 AND content_hash IS NULL", id, version, hash); err != nil {
+				return 0, err
+			}
+		} else if !store.IsNoRows(err) {
+			return 0, err
+		}
+	}
 	return version, nil
 }
 
 // VersionBrief 版本列表項。
 type VersionBrief struct {
-	Version    int       `json:"version"`
-	ChangeNote *string   `json:"change_note"`
-	ApprovedBy *string   `json:"approved_by"`
-	ApprovedAt time.Time `json:"approved_at"`
+	ContentHash *string   `json:"content_hash"`
+	Version     int       `json:"version"`
+	ChangeNote  *string   `json:"change_note"`
+	ApprovedBy  *string   `json:"approved_by"`
+	ApprovedAt  time.Time `json:"approved_at"`
 }
 
 // VersionOut 單個版本：摘要 + 快照。
@@ -379,14 +467,14 @@ func (s *Service) ListVersions(ctx context.Context, tx pgx.Tx, id int64) ([]Vers
 	if _, err := s.GetTerm(ctx, tx, id); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT version, change_note, approved_by, approved_at FROM term_version
+	rows, err := tx.Query(ctx, `SELECT version, change_note, approved_by, approved_at,content_hash FROM term_version
 		WHERE term_id = $1 ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (VersionBrief, error) {
 		var v VersionBrief
-		err := r.Scan(&v.Version, &v.ChangeNote, &v.ApprovedBy, &v.ApprovedAt)
+		err := r.Scan(&v.Version, &v.ChangeNote, &v.ApprovedBy, &v.ApprovedAt, &v.ContentHash)
 		return v, err
 	})
 	if out == nil {
@@ -398,9 +486,9 @@ func (s *Service) ListVersions(ctx context.Context, tx pgx.Tx, id int64) ([]Vers
 // GetVersion 讀取一個版本的快照；不存在返回 404。
 func (s *Service) GetVersion(ctx context.Context, tx pgx.Tx, id int64, version int) (*VersionOut, error) {
 	v := &VersionOut{TermID: id}
-	err := tx.QueryRow(ctx, `SELECT version, change_note, approved_by, approved_at, snapshot FROM term_version
+	err := tx.QueryRow(ctx, `SELECT version, change_note, approved_by, approved_at,content_hash, snapshot FROM term_version
 		WHERE term_id = $1 AND version = $2`, id, version).
-		Scan(&v.Version, &v.ChangeNote, &v.ApprovedBy, &v.ApprovedAt, &v.Snapshot)
+		Scan(&v.Version, &v.ChangeNote, &v.ApprovedBy, &v.ApprovedAt, &v.ContentHash, &v.Snapshot)
 	if store.IsNoRows(err) {
 		return nil, domain.NotFound("術語 %d 沒有版本 %d 的快照", id, version)
 	}
@@ -461,10 +549,10 @@ func (s *Service) Lineage(ctx context.Context, tx pgx.Tx, id int64, direction st
 		if dir == "down" {
 			start, next = "depends_on", "term_id"
 		}
-		rows, err := tx.Query(ctx, fmt.Sprintf(`WITH RECURSIVE w(term_id, depends_on, kind, depth) AS (
-				SELECT term_id, depends_on, kind, 1 FROM term_dependency WHERE %[1]s = $1
+		rows, err := tx.Query(ctx, fmt.Sprintf(`WITH RECURSIVE edges(term_id,depends_on,kind) AS (SELECT from_id,to_id,edge_type FROM semantic_edge),w(term_id, depends_on, kind, depth) AS (
+				SELECT term_id, depends_on, kind, 1 FROM edges WHERE %[1]s = $1
 				UNION
-				SELECT d.term_id, d.depends_on, d.kind, w.depth + 1 FROM term_dependency d
+				SELECT d.term_id, d.depends_on, d.kind, w.depth + 1 FROM edges d
 				  JOIN w ON d.%[1]s = w.%[2]s WHERE w.depth < $2)
 			SELECT DISTINCT term_id, depends_on, kind FROM w ORDER BY 1, 2, 3`, start, next), id, depth)
 		if err != nil {

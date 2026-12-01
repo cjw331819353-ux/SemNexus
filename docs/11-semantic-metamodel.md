@@ -1,11 +1,16 @@
-# 11 · 統一語義元模型層（M5）
+# 11 · 統一語義元模型層（M5–M6）
 
-> **M5.1 至 M5.4 已實作**，涵蓋結構校驗、版本與發布、消費接口和管理端。各期實作見第 11 至 14 節。
+> **M6.1 至 M6.8 已實作**。第 15 節說明當前口徑、資料驗證、批次發布及分析模型。第 11 至 14 節保留 M5 的設計與實作記錄。
+> M6 逐項驗收見[元模型差距與改造計畫](12-metamodel-gap-analysis.md)。概念 `spec` 可保存類別、納入與排除條件、正反例及定義來源，`denotes` 表示它指稱的對象，`equivalent_in_scope` 的等價只適用於 `props.scope`。
 > 上承「統一語義服務層 / 分析語義引擎」，下接「數據綁定與適配層」（[08](08-data-binding.md)）。
 > 已確定的三個決策：
 > 1. **以術語為統一語義對象，按類型掛詳情表**（不另起一套平行的對象表）；
-> 2. **指標分原子 / 派生 / 複合三類**，並記錄可用維度、時間粒度、可加性；
+> 2. **指標支援原子、派生、複合與比較四類**，並記錄可用維度、時間粒度、可加性；
 > 3. **對象級版本快照 + 業務域級語義模型發布（release）**。
+
+實體可宣告事件、快照或有效期屬性與備用鍵。屬性可指定值域、操作能力、敏感等級及衍生公式。枚舉成員由 `dim_value` 的 `value_of` 關係提供，條件校驗與實體模型共用這些定義。
+
+關係變更隨來源實體的修訂與版本保存。可用維度接受 `{"attr":"buyer.region","via":["placed_by"]}`。規則葉節點接受相同的 `via` 陣列，校驗時排除已被資料證據否決的關係。
 
 ## 1. 目標
 
@@ -264,7 +269,7 @@ CREATE TABLE release_item (
 
 ## 8. 電商演示模型
 
-`make seed` 在開發環境發布 `ecommerce@demo-v1`。訂單明細以 `order.id` 為主鍵，通過 `order.buyer_id → buyer.id` 取得買家等級。原子指標 `pay_amount` 聚合支付金額，`pay_buyers` 計算去重買家數。派生指標 `pay_amount_30d` 引用基礎指標、近三十天的時間口徑和已支付訂單規則。複合指標 `avg_order_value` 用支付金額除以去重買家數，兩個運算元共同支援按買家等級分組。[完整 YAML 清單](../scripts/demo/metamodel.yaml) · [物理字段綁定](../scripts/demo/bindings.yaml)
+`make seed` 在開發環境發布 `ecommerce@demo-v1`。訂單明細以 `order.id` 為主鍵，通過 `order.buyer_id → buyer.id` 取得買家等級。原子指標 `pay_amount` 聚合支付金額，`pay_buyers` 計算去重買家數。派生指標 `pay_amount_30d` 引用基礎指標、近三十天的時間口徑和已支付訂單規則。複合指標 `avg_order_value` 用支付金額除以去重買家數，兩個運算元共同支援按買家等級分組。[v1 YAML 清單](../scripts/demo/metamodel-v1.yaml) · [物理字段綁定](../scripts/demo/bindings.yaml)
 
 ## 9. 實施步驟與驗收
 
@@ -351,3 +356,23 @@ curl -s -H 'Authorization: Bearer dev-reader-key' \
 術語詳情中的編輯器依類型呈現結構化表單。編輯已發布術語會載入待審預覽，並可查看下游影響與逐欄差異。「版本」頁簽可選擇快照及對照版本。
 
 「實體模型」顯示屬性、主鍵、關係圖與相關指標，支援複合關聯鍵與歷史發布。審核者可在「語義發布」建立或退役標籤，讀者可比較版本、讀取凍結術語及下載 YAML。清單導入支援元模型與字段映射兩種清單。[管理端操作](10-web-console.md#元模型操作)
+
+
+## 15. M6 模型、證據與發布
+
+**計算口徑**　指標的 `effective_time_attr` 展開實際採用的時間錨點。派生指標沿用基礎指標的時間，快照取 `first` 或 `last` 時需把錨點列入不可加維度。複合運算式的除法及同比比率需要 `zero_division`。比率的預設展示格式為 `0.0%`，可依指標覆寫。公式保存為可讀字串與白名單 AST。嚴格層級可用來源資料查證每個子層值的父層數，遇到反例會阻擋該定義送審。
+
+**業務規則**　`classification` 決策表可以用屬性或具有實體主鍵維度的指標做輸入。輸出須屬於目標屬性的枚舉，`unique` 會檢查重疊與可判定的缺口。規則說明列出實際參數及門檻，只有 `compile_to_filter` 可修飾派生指標。
+
+**資料與證據**　同步記錄每個資料集的結構摘要與欄位差異。欄位刪除或型別變更會使相關綁定失效，來源健康頁可追溯受影響的指標及規則。欄位、映射、關係和層級驗證各自保存取樣範圍與結果，SQL 每側最多取樣 1,000 筆，查證有 12 秒上限。OpenAPI 來源的資料驗證回傳 `unsupported`。人工指標基準保存期望值、容差及適用範圍。
+
+**清單與審批**　新元模型清單採 `version: 2`。版本 1 清單，包含省略版本的舊清單，可保留缺少錨點的週期指標和缺少除零策略的複合指標為草稿。`warnings` 列出需補的欄位，送審仍會執行完整校驗。一起匯入實體、屬性與依賴指標時，傳入 `change_set` 可一次提交及審批全部成員。批次固定每個成員的內容摘要，審核期間改動內容會退回重新提交。
+
+**發布與回復**　建立發布可選試跑與嚴格檢查。啟用標籤後，`release=ecommerce@current` 會跟隨該域的指針。指定術語或單一業務域時也可用 `release=current`。指定固定標籤可重現歷史定義，省略發布則沿用讀取現行已發布術語的行為。MCP 設定 `SEMNEXUS_MCP_DEFAULT_RELEASE=current` 和 `SEMNEXUS_DEFAULT_DOMAIN=ecommerce` 可讓讀取工具跟隨演示域。
+
+**銷售模型**　`make seed` 建立 `ecommerce@demo-v1` 與 `ecommerce@demo-v2`。在 v2，`delivery_region` 從訂單直達收貨區域，`store_region` 經門店到達銷售區域。同為城市欄位，前者可依利潤率分組，後者僅開放銷售額分組。可用下列命令讀取凍結的角色與矩陣。
+
+```bash
+curl -s -H 'Authorization: Bearer dev-reader-key' \
+  'http://localhost:8000/api/v1/models/ecommerce:sales_model?release=ecommerce@demo-v2'
+```

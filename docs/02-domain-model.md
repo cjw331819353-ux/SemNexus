@@ -1,5 +1,11 @@
 # 02 · 領域模型
 
+術語共用治理負責人 `steward`、標籤 `tags`、適用與排除範圍 `scope`、業務生效日 `valid_from`／`valid_to` 及外部 `external_iri`。`concept_def` 保存概念類別、納入與排除條件、正反例和定義來源。別名可登記語言和多義澄清問題。
+
+`entity_def` 記錄時間角色，`entity_key` 保存備用組合鍵。`attribute_def` 保存敏感等級、允許的操作、值域與衍生公式。衍生引用以 `term_dependency.kind=derived_from` 參與血緣與循環檢查。
+
+`entity_relation` 區分正反向標籤、角色與可選性，`semantic_evidence` 追加基數驗證結果。`semantic_edge` 匯總依賴、語義及實體關係。指標維度與規則葉節點使用 `via` 選擇至多四跳的路徑。
+
 ## 1. 概念關係
 
 ```mermaid
@@ -41,9 +47,11 @@ erDiagram
 | `attribute` | 實體屬性（標識、度量、時間、描述；M5 新增） | FieldBinding（字段） |
 | `dim_value` | 維度取值 / 枚舉值 | ValueMapping |
 | `entity` | 業務實體 | 數據集 |
-| `rule` | 業務規則（限定條件 / 校驗約束；M5 新增） | 條件樹引用屬性，不直接綁定 |
+| `rule` | 篩選、品質約束或分類規則 | 條件樹、參數、決策表與輸出枚舉 |
 | `time_expr` | 時間口徑（本月、上季度、財年） | 規則（見 03 文檔） |
-| `concept` | 純業務概念，無直接數據綁定 | — |
+| `concept` | 業務定義、判定邊界與正反例 | `denotes` 指向業務對象 |
+| `hierarchy` | 有序的粗至細層級 | 層級屬性與可選標籤 |
+| `model` | 分析模型或實體模型 | 事實實體、角色路徑、指標及允許的維度操作 |
 
 > entity / attribute / dimension / metric / rule 可帶結構化定義 `spec`（實體主鍵、屬性所屬實體、原子 / 派生 / 複合指標、條件樹等），
 > 表結構與規則見 [11-semantic-metamodel.md](11-semantic-metamodel.md)。
@@ -202,6 +210,15 @@ CREATE TABLE audit_log (...);         -- 所有寫操作審計
 `entity_def`、`attribute_def`、`metric_def`、`rule_def` 以術語 id 保存結構化定義。`term_dependency` 記錄度量、基礎指標、規則與公式引用等依賴。`entity_relation` 記錄實體間的基數與關聯鍵。
 
 `semantic_release` 與 `release_item` 固定一個業務域及其跨域依賴的術語版本。新發布同步凍結可見的實體關係。歷史搜尋索引可依快照重建，舊發布的實體關係紀錄狀態可由 `relations_recorded` 查詢。[元模型遷移與設計](11-semantic-metamodel.md)
+
+| M6 結構 | 保存的內容 |
+|---|---|
+| `metric_def`、`metric_non_additive_dim`、`hierarchy_def` | 錨點、公式 AST、比較與除零策略、不可加維度、層級順序 |
+| `rule_def` | 執行方式、參數、決策表、輸出屬性與解釋模板 |
+| `dataset_schema`、`semantic_evidence` | 按摘要保留來源結構歷史，按次追加實測結果及人工登記的基準 |
+| `change_set`、`change_set_item`、`review_record` | 批次成員、提交時的摘要、審核人、意見及失效歷史 |
+| `business_domain.active_release_id` | 該域當前啟用的不可變發布 |
+| `model_def`、`model_role`、`model_metric`、`model_dimension` | 事實實體及維度角色，以及每個指標可採用的角色、屬性與操作 |
 
 ## 4. 術語生命週期
 

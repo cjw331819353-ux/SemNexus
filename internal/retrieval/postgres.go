@@ -129,7 +129,11 @@ func docs(ctx context.Context, tx pgx.Tx, query string, args pgx.NamedArgs) ([]D
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Doc])
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Doc, error) {
+		var d Doc
+		err := r.Scan(&d.TermID, &d.Kind, &d.Text, &d.Score)
+		return d, err
+	})
 }
 
 // BM25 以 PostgreSQL 的 ts_rank_cd 對已分詞的 tsvector 排名，分數相同時按文件 id 排序。

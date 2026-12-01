@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,19 @@ var roleLevel = map[string]int{"reader": 0, "writer": 1, "reviewer": 2, "admin":
 type Principal struct {
 	Name string // 用於審計與 created_by / updated_by
 	Role string // reader | writer | reviewer | admin
+}
+
+type principalContextKey struct{}
+
+// WithPrincipal 將已認證的身分附於請求，使下游消費投影可套用相同的欄位權限。
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, p)
+}
+
+// RequestPrincipal 從本次請求讀取角色。缺少身分時不開放受限制的物理資訊。
+func RequestPrincipal(ctx context.Context) Principal {
+	p, _ := ctx.Value(principalContextKey{}).(Principal)
+	return p
 }
 
 // Has 判斷調用方是否擁有指定角色（或更高）的權限。
@@ -82,7 +96,7 @@ var (
 
 // 枚舉取值。
 var (
-	TermTypes   = []string{"metric", "dimension", "attribute", "dim_value", "entity", "rule", "time_expr", "concept"}
+	TermTypes   = []string{"metric", "dimension", "attribute", "dim_value", "entity", "rule", "time_expr", "concept", "hierarchy", "model"}
 	TermStatus  = []string{"draft", "in_review", "published", "deprecated"}
 	AliasTypes  = []string{"slang", "abbr", "colloquial", "english", "typo", "legacy", "synonym"}
 	ActiveState = []string{"active", "inactive"}
@@ -91,7 +105,7 @@ var (
 // 數據綁定層的枚舉（與 Python schemas 一致）。
 var (
 	SourceKinds    = []string{"sql", "openapi"}
-	DatasetKinds   = []string{"table", "view", "api"}
+	DatasetKinds   = []string{"table", "view", "api", "query"}
 	FieldLocations = []string{"column", "query", "path", "header", "cookie", "body", "response"}
 	BindingRoles   = []string{"metric", "dimension", "filter", "key"}
 	ValueOperators = []string{"eq", "in", "between", "like", "ne", "not_in"}

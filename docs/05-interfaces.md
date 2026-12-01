@@ -1,5 +1,11 @@
 # 05 · 對外接口：Service · MCP · Skills
 
+術語建立、局部修改與模型清單都接受治理欄位。清單使用 `concepts` 登記概念，`resolve` 結果的 `need_confirm` 和 `clarification` 提供多義詞的澄清問題。搜尋結果可從 `term.validity` 讀取生效期提示。版本與發布回應的 `content_hash` 是 SHA-256 內容摘要。
+
+實體 `spec` 的 `event_time_attr` 等時間角色接受術語引用，`alternate_keys` 以 `key_name` 和有序 `attrs` 描述備用鍵。屬性 `value_domain.kind` 支援 `free`、`enumeration`、`range`、`pattern`。清單的 `dim_values`、`term_relations` 可一起匯入枚舉成員。
+
+`POST /entity-relations/{id}:verify` 由 writer 觸發，同一 SQL 來源的關聯鍵會接受雙向抽樣。`GET /evidence?subject_kind=entity_relation&subject_id=…` 回傳驗證歷史。對已發布來源實體編輯關係，回應 `pending=true`，審批該實體後生效。
+
 採用**薄 Skill + 厚 MCP**：
 
 ```
@@ -28,8 +34,8 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | 術語 | GET/POST | `/terms` | 支持按域、主題、類型、狀態分頁過濾 |
 | | GET/PATCH | `/terms/{id}` | 請求與響應可帶 `spec`（結構化定義，見 [11](11-semantic-metamodel.md)）；已發布術語的修改存為待審修訂；`?release=domain@tag` 讀發布快照 |
 | | POST | `/terms/{id}:submit` / `:approve` / `:reject` / `:deprecate` | 生命週期；提交與審批時強制運行元模型校驗 |
-| | POST | `/terms/{id}:validate` | 只運行元模型完整性校驗，返回 `{valid, issues[], modeled}` |
-| 語義關係 | GET/POST | `/terms/{id}/relations` | `is_a` / `part_of` / `related` / `antonym` / `value_of`；`replaced_by` 由廢棄動作寫入 |
+| | POST | `/terms/{id}:validate` | 只運行元模型完整性校驗，返回 `{valid, issues[], warnings[], modeled}` |
+| 語義關係 | GET/POST | `/terms/{id}/relations` | `is_a` / `part_of` / `related` / `antonym` / `value_of` / `denotes` / `equivalent_in_scope`；`replaced_by` 由廢棄動作寫入 |
 | | DELETE | `/term-relations/{id}` | |
 | 實體關係 | GET/POST | `/entity-relations?entity=` | 基數 + 關聯鍵；`entity` 為術語 id 或 `domain:code` |
 | | PATCH/DELETE | `/entity-relations/{id}` | 兩端實體不可改 |
@@ -56,6 +62,21 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 指標的 `spec.additivity_inferred=true` 表示可加性由口徑推導。整份回寫會保留推導行為，要明確指定可加性可以省略此旗標並送出 `additivity`。
 
 發布差異的 `added`、`removed`、`changed` 列出術語版本變更。`relation_changes` 比較凍結的實體關係與關聯鍵，各項包含 `path`、`from`、`to`。當任一側的歷史發布缺少關係快照時，響應會省略此欄位。
+
+### 模型驗證與發布治理
+
+| 方法與端點 | 調用方式 |
+|---|---|
+| `POST /hierarchies/{ref}:verify`、`POST /field-bindings/{id}:verify` | writer 取得一子一父或欄位樣本的驗證證據。範圍、結果與摘要可從 `GET /evidence?subject_kind=…&subject_id=…` 查詢。 |
+| `POST /terms/{ref}/value-mappings:verify` | 按來源欄位統計映射覆蓋率、未映射值及出現次數。`suggest=true` 可把候選值送審。 |
+| `POST /metrics/{ref}/baselines` | 在 `scope` 指定期間或條件，提供 `expected` 和非負的 `tolerance` 登記期望值。 |
+| `POST /metamodel:import?change_set=代碼` | 原子匯入清單並把草稿與待審修訂加入同一批次。`dry_run=true` 回傳試跑結果。 |
+| `POST /change-sets`、`GET /change-sets/{code}` | 建立或補充批次，讀取成員的變更類型與摘要。writer 可用 `:submit` 或 `:withdraw`，reviewer 可用 `:approve` 或 `:reject`，動作接受 `comment`。 |
+| `GET /terms/{ref}/reviews` | 查詢術語審核人、意見、時間及內容摘要。 |
+| `POST /domains/{code}/releases` | `dry_run=true` 回傳相對啟用版的差異及受影響術語，`strict=true` 檢查閉包內的失效綁定。 |
+| `POST /domains/{code}/releases/{tag}:activate` | reviewer 原子切換業務域的啟用標籤。指定 `release=domain@current` 的呼叫讀取該發布。 |
+| `GET /rules/{ref}/explain` | 返回條件、決策表、參數實際值與解釋。查詢參數 `parameters` 接受 JSON 物件。 |
+| `GET /models/{ref}` | 返回事實、角色、路徑與分析矩陣。同時提供 `metric`、`role`、`dimension`、`operation` 可驗證組合，未獲授權的組合回應 422。 |
 
 ### 1.2 服務類（對外核心）
 
@@ -124,6 +145,8 @@ Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個�
 | `resolve_terms` | 讀 | 批量詞語解析 |
 | `get_term` | 讀 | 術語、spec、別名與綁定 |
 | `explain_metric` | 讀 | 根指標與逐層展開的依賴節點 |
+| `explain_rule` | 讀 | 展開門檻與解釋模板，`parameters` 可覆寫聲明的參數 |
+| `get_semantic_model` | 讀 | 取得角色路徑與指標、維度、操作矩陣 |
 | `get_entity_model` | 讀 | 已發布實體的主鍵、屬性、關係與相關指標、規則 |
 | `get_field_mapping` | 讀 | 寫 SQL / 調 API 用的綁定（帶 `kind`，API 另帶 location / json_path / method / path） |
 | `get_dataset` | 讀 | 表結構或 API 的方法、路徑、參數與響應字段 |

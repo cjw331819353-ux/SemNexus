@@ -25,6 +25,7 @@ type ManifestBinding struct {
 	Role       *string
 	Expression *string
 	Filter     *string
+	Priority   int
 	IsPrimary  bool
 	Operator   string
 	Values     []any
@@ -102,21 +103,22 @@ func (s *Service) applyManifestItem(ctx context.Context, tx pgx.Tx, it ManifestB
 		var id int64
 		var expr, filter *string
 		var primary bool
-		err := tx.QueryRow(ctx, `SELECT id, expression, filter_expr, is_primary FROM field_binding
-			WHERE term_id = $1 AND field_id = $2 AND role = $3 ORDER BY id LIMIT 1`, termID, f.id, *it.Role).Scan(&id, &expr, &filter, &primary)
+		var priority int
+		err := tx.QueryRow(ctx, `SELECT id, expression, filter_expr, is_primary,priority FROM field_binding
+			WHERE term_id = $1 AND field_id = $2 AND role = $3 ORDER BY id LIMIT 1`, termID, f.id, *it.Role).Scan(&id, &expr, &filter, &primary, &priority)
 		if store.IsNoRows(err) {
-			_, err = tx.Exec(ctx, `INSERT INTO field_binding (term_id, field_id, role, expression, filter_expr, is_primary)
-				VALUES ($1, $2, $3, $4, $5, $6)`, termID, f.id, *it.Role, it.Expression, it.Filter, it.IsPrimary)
+			_, err = tx.Exec(ctx, `INSERT INTO field_binding (term_id, field_id, role, expression, filter_expr, is_primary,priority)
+				VALUES ($1, $2, $3, $4, $5, $6,$7)`, termID, f.id, *it.Role, it.Expression, it.Filter, it.IsPrimary, it.Priority)
 			return "create", termID, err
 		}
 		if err != nil {
 			return "", 0, err
 		}
-		if eqStr(expr, it.Expression) && eqStr(filter, it.Filter) && primary == it.IsPrimary {
+		if eqStr(expr, it.Expression) && eqStr(filter, it.Filter) && primary == it.IsPrimary && priority == it.Priority {
 			return "unchanged", termID, nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE field_binding SET expression = $2, filter_expr = $3, is_primary = $4, updated_at = now()
-			WHERE id = $1`, id, it.Expression, it.Filter, it.IsPrimary)
+		_, err = tx.Exec(ctx, `UPDATE field_binding SET expression = $2, filter_expr = $3, is_primary = $4,priority=$5,verification_state='field_mapped', verified_at=NULL,evidence_id=NULL,updated_at = now()
+			WHERE id = $1`, id, it.Expression, it.Filter, it.IsPrimary, it.Priority)
 		return "update", termID, err
 	}
 	var id int64

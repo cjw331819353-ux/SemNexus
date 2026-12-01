@@ -24,14 +24,14 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n%semnexus_proto/engine/v1/engine.proto\x12\x12semnexus.engine.v1\"M\n\x0e\x41nalyzeRequest\x12\r\n\x05texts\x18\x01 \x03(\t\x12\x17\n\x0flexicon_version\x18\x02 \x01(\x03\x12\x13\n\x0bwith_pinyin\x18\x03 \x01(\x08\"]\n\x08\x41nalysis\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\x12\n\nnormalized\x18\x02 \x01(\t\x12\x0e\n\x06tokens\x18\x03 \x03(\t\x12\x0e\n\x06pinyin\x18\x04 \x01(\t\x12\x0f\n\x07has_cjk\x18\x05 \x01(\x08\"W\n\x0f\x41nalyzeResponse\x12+\n\x05items\x18\x01 \x03(\x0b\x32\x1c.semnexus.engine.v1.Analysis\x12\x17\n\x0flexicon_version\x18\x02 \x01(\x03\"\x1d\n\x0c\x45mbedRequest\x12\r\n\x05texts\x18\x01 \x03(\t\"\x18\n\x06Vector\x12\x0e\n\x06values\x18\x01 \x03(\x02\"X\n\rEmbedResponse\x12+\n\x07vectors\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.Vector\x12\r\n\x05model\x18\x02 \x01(\t\x12\x0b\n\x03\x64im\x18\x03 \x01(\x05\"e\n\nTermFilter\x12\x19\n\x11has_domain_filter\x18\x01 \x01(\x08\x12\x12\n\ndomain_ids\x18\x02 \x03(\x03\x12\x14\n\x0csubject_path\x18\x03 \x01(\t\x12\x12\n\nterm_types\x18\x04 \x03(\t\"z\n\x11\x44ictSearchRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12.\n\x06\x66ilter\x18\x02 \x01(\x0b\x32\x1e.semnexus.engine.v1.TermFilter\x12\r\n\x05limit\x18\x03 \x01(\x05\x12\x17\n\x0flexicon_version\x18\x04 \x01(\x03\"H\n\x06\x44ocHit\x12\x0f\n\x07term_id\x18\x01 \x01(\x03\x12\r\n\x05score\x18\x02 \x01(\x01\x12\x10\n\x08\x64oc_kind\x18\x03 \x01(\t\x12\x0c\n\x04text\x18\x04 \x01(\t\">\n\x12\x44ictSearchResponse\x12(\n\x04hits\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.DocHit\"\x9c\x01\n\tCandidate\x12\x0f\n\x07term_id\x18\x01 \x01(\x03\x12\x0e\n\x06method\x18\x02 \x01(\t\x12\x16\n\x0eterm_domain_id\x18\x03 \x01(\x03\x12\x10\n\x08has_base\x18\x04 \x01(\x08\x12\x0c\n\x04\x62\x61se\x18\x05 \x01(\x01\x12\x17\n\x0fscope_domain_id\x18\x06 \x01(\x03\x12\x0e\n\x06weight\x18\x07 \x01(\x01\x12\r\n\x05score\x18\x08 \x01(\x01\"R\n\tRuleMatch\x12\x0c\n\x04\x63ode\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\r\n\x05start\x18\x03 \x01(\t\x12\x0b\n\x03\x65nd\x18\x04 \x01(\t\x12\r\n\x05grain\x18\x05 \x01(\t\"\xc6\x01\n\x06\x45ntity\x12\r\n\x05start\x18\x01 \x01(\x05\x12\x0b\n\x03\x65nd\x18\x02 \x01(\x05\x12\x0c\n\x04text\x18\x03 \x01(\t\x12\x0e\n\x06method\x18\x04 \x01(\t\x12\x31\n\ncandidates\x18\x05 \x03(\x0b\x32\x1d.semnexus.engine.v1.Candidate\x12+\n\x04rule\x18\x06 \x01(\x0b\x32\x1d.semnexus.engine.v1.RuleMatch\x12\x0e\n\x06status\x18\x07 \x01(\t\x12\x12\n\nconfidence\x18\x08 \x01(\x01\"D\n\x04Span\x12\r\n\x05start\x18\x01 \x01(\x05\x12\x0b\n\x03\x65nd\x18\x02 \x01(\x05\x12\x0c\n\x04text\x18\x03 \x01(\t\x12\x12\n\nnormalized\x18\x04 \x01(\t\"F\n\x0e\x45xtractRequest\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\r\n\x05today\x18\x02 \x01(\t\x12\x17\n\x0flexicon_version\x18\x03 \x01(\x03\"\xac\x01\n\x0f\x45xtractResponse\x12\x12\n\nnormalized\x18\x01 \x01(\t\x12,\n\x08\x65ntities\x18\x02 \x03(\x0b\x32\x1a.semnexus.engine.v1.Entity\x12*\n\x08\x66\x61llback\x18\x03 \x03(\x0b\x32\x18.semnexus.engine.v1.Span\x12+\n\tunmatched\x18\x04 \x03(\x0b\x32\x18.semnexus.engine.v1.Span\"h\n\tHybridHit\x12\x0f\n\x07term_id\x18\x01 \x01(\x03\x12\r\n\x05score\x18\x02 \x01(\x01\x12\x0f\n\x07lexical\x18\x03 \x01(\x08\x12\x16\n\x0ehas_vector_sim\x18\x04 \x01(\x08\x12\x12\n\nvector_sim\x18\x05 \x01(\x01\"e\n\x0e\x46\x61llbackResult\x12&\n\x04span\x18\x01 \x01(\x0b\x32\x18.semnexus.engine.v1.Span\x12+\n\x04hits\x18\x02 \x03(\x0b\x32\x1d.semnexus.engine.v1.HybridHit\"\xae\x01\n\x0bRankRequest\x12,\n\x08\x65ntities\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.Entity\x12<\n\x10\x66\x61llback_results\x18\x02 \x03(\x0b\x32\".semnexus.engine.v1.FallbackResult\x12\x1a\n\x12request_domain_ids\x18\x03 \x03(\x03\x12\x17\n\x0flexicon_version\x18\x04 \x01(\x03\"i\n\x0cRankResponse\x12,\n\x08\x65ntities\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.Entity\x12+\n\tunmatched\x18\x02 \x03(\x0b\x32\x18.semnexus.engine.v1.Span\"%\n\tRerankDoc\x12\n\n\x02id\x18\x01 \x01(\x03\x12\x0c\n\x04text\x18\x02 \x01(\t\"K\n\rRerankRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12+\n\x04\x64ocs\x18\x02 \x03(\x0b\x32\x1d.semnexus.engine.v1.RerankDoc\"(\n\x0bRerankScore\x12\n\n\x02id\x18\x01 \x01(\x03\x12\r\n\x05score\x18\x02 \x01(\x01\"P\n\x0eRerankResponse\x12/\n\x06scores\x18\x01 \x03(\x0b\x32\x1f.semnexus.engine.v1.RerankScore\x12\r\n\x05model\x18\x02 \x01(\t\"\x0f\n\rStatusRequest\"\x80\x01\n\x0eStatusResponse\x12\x0f\n\x07version\x18\x01 \x01(\t\x12\x17\n\x0flexicon_version\x18\x02 \x01(\x03\x12\x14\n\x0clexicon_size\x18\x03 \x01(\x05\x12\x17\n\x0f\x65mbedding_model\x18\x04 \x01(\t\x12\x15\n\rembedding_dim\x18\x05 \x01(\x05\x32\xcf\x04\n\rEngineService\x12R\n\x07\x41nalyze\x12\".semnexus.engine.v1.AnalyzeRequest\x1a#.semnexus.engine.v1.AnalyzeResponse\x12L\n\x05\x45mbed\x12 .semnexus.engine.v1.EmbedRequest\x1a!.semnexus.engine.v1.EmbedResponse\x12[\n\nDictSearch\x12%.semnexus.engine.v1.DictSearchRequest\x1a&.semnexus.engine.v1.DictSearchResponse\x12R\n\x07\x45xtract\x12\".semnexus.engine.v1.ExtractRequest\x1a#.semnexus.engine.v1.ExtractResponse\x12I\n\x04Rank\x12\x1f.semnexus.engine.v1.RankRequest\x1a .semnexus.engine.v1.RankResponse\x12O\n\x06Rerank\x12!.semnexus.engine.v1.RerankRequest\x1a\".semnexus.engine.v1.RerankResponse\x12O\n\x06Status\x12!.semnexus.engine.v1.StatusRequest\x1a\".semnexus.engine.v1.StatusResponseB5Z3github.com/semnexus/semnexus/gen/engine/v1;enginev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n%semnexus_proto/engine/v1/engine.proto\x12\x12semnexus.engine.v1\"M\n\x0e\x41nalyzeRequest\x12\r\n\x05texts\x18\x01 \x03(\t\x12\x17\n\x0flexicon_version\x18\x02 \x01(\x03\x12\x13\n\x0bwith_pinyin\x18\x03 \x01(\x08\"]\n\x08\x41nalysis\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\x12\n\nnormalized\x18\x02 \x01(\t\x12\x0e\n\x06tokens\x18\x03 \x03(\t\x12\x0e\n\x06pinyin\x18\x04 \x01(\t\x12\x0f\n\x07has_cjk\x18\x05 \x01(\x08\"W\n\x0f\x41nalyzeResponse\x12+\n\x05items\x18\x01 \x03(\x0b\x32\x1c.semnexus.engine.v1.Analysis\x12\x17\n\x0flexicon_version\x18\x02 \x01(\x03\"\x1d\n\x0c\x45mbedRequest\x12\r\n\x05texts\x18\x01 \x03(\t\"\x18\n\x06Vector\x12\x0e\n\x06values\x18\x01 \x03(\x02\"X\n\rEmbedResponse\x12+\n\x07vectors\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.Vector\x12\r\n\x05model\x18\x02 \x01(\t\x12\x0b\n\x03\x64im\x18\x03 \x01(\x05\"e\n\nTermFilter\x12\x19\n\x11has_domain_filter\x18\x01 \x01(\x08\x12\x12\n\ndomain_ids\x18\x02 \x03(\x03\x12\x14\n\x0csubject_path\x18\x03 \x01(\t\x12\x12\n\nterm_types\x18\x04 \x03(\t\"z\n\x11\x44ictSearchRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12.\n\x06\x66ilter\x18\x02 \x01(\x0b\x32\x1e.semnexus.engine.v1.TermFilter\x12\r\n\x05limit\x18\x03 \x01(\x05\x12\x17\n\x0flexicon_version\x18\x04 \x01(\x03\"r\n\x06\x44ocHit\x12\x0f\n\x07term_id\x18\x01 \x01(\x03\x12\r\n\x05score\x18\x02 \x01(\x01\x12\x10\n\x08\x64oc_kind\x18\x03 \x01(\t\x12\x0c\n\x04text\x18\x04 \x01(\t\x12\x11\n\tambiguous\x18\x05 \x01(\x08\x12\x15\n\rclarification\x18\x06 \x01(\t\">\n\x12\x44ictSearchResponse\x12(\n\x04hits\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.DocHit\"\x9c\x01\n\tCandidate\x12\x0f\n\x07term_id\x18\x01 \x01(\x03\x12\x0e\n\x06method\x18\x02 \x01(\t\x12\x16\n\x0eterm_domain_id\x18\x03 \x01(\x03\x12\x10\n\x08has_base\x18\x04 \x01(\x08\x12\x0c\n\x04\x62\x61se\x18\x05 \x01(\x01\x12\x17\n\x0fscope_domain_id\x18\x06 \x01(\x03\x12\x0e\n\x06weight\x18\x07 \x01(\x01\x12\r\n\x05score\x18\x08 \x01(\x01\"R\n\tRuleMatch\x12\x0c\n\x04\x63ode\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\r\n\x05start\x18\x03 \x01(\t\x12\x0b\n\x03\x65nd\x18\x04 \x01(\t\x12\r\n\x05grain\x18\x05 \x01(\t\"\xc6\x01\n\x06\x45ntity\x12\r\n\x05start\x18\x01 \x01(\x05\x12\x0b\n\x03\x65nd\x18\x02 \x01(\x05\x12\x0c\n\x04text\x18\x03 \x01(\t\x12\x0e\n\x06method\x18\x04 \x01(\t\x12\x31\n\ncandidates\x18\x05 \x03(\x0b\x32\x1d.semnexus.engine.v1.Candidate\x12+\n\x04rule\x18\x06 \x01(\x0b\x32\x1d.semnexus.engine.v1.RuleMatch\x12\x0e\n\x06status\x18\x07 \x01(\t\x12\x12\n\nconfidence\x18\x08 \x01(\x01\"D\n\x04Span\x12\r\n\x05start\x18\x01 \x01(\x05\x12\x0b\n\x03\x65nd\x18\x02 \x01(\x05\x12\x0c\n\x04text\x18\x03 \x01(\t\x12\x12\n\nnormalized\x18\x04 \x01(\t\"F\n\x0e\x45xtractRequest\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\r\n\x05today\x18\x02 \x01(\t\x12\x17\n\x0flexicon_version\x18\x03 \x01(\x03\"\xac\x01\n\x0f\x45xtractResponse\x12\x12\n\nnormalized\x18\x01 \x01(\t\x12,\n\x08\x65ntities\x18\x02 \x03(\x0b\x32\x1a.semnexus.engine.v1.Entity\x12*\n\x08\x66\x61llback\x18\x03 \x03(\x0b\x32\x18.semnexus.engine.v1.Span\x12+\n\tunmatched\x18\x04 \x03(\x0b\x32\x18.semnexus.engine.v1.Span\"h\n\tHybridHit\x12\x0f\n\x07term_id\x18\x01 \x01(\x03\x12\r\n\x05score\x18\x02 \x01(\x01\x12\x0f\n\x07lexical\x18\x03 \x01(\x08\x12\x16\n\x0ehas_vector_sim\x18\x04 \x01(\x08\x12\x12\n\nvector_sim\x18\x05 \x01(\x01\"e\n\x0e\x46\x61llbackResult\x12&\n\x04span\x18\x01 \x01(\x0b\x32\x18.semnexus.engine.v1.Span\x12+\n\x04hits\x18\x02 \x03(\x0b\x32\x1d.semnexus.engine.v1.HybridHit\"\xae\x01\n\x0bRankRequest\x12,\n\x08\x65ntities\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.Entity\x12<\n\x10\x66\x61llback_results\x18\x02 \x03(\x0b\x32\".semnexus.engine.v1.FallbackResult\x12\x1a\n\x12request_domain_ids\x18\x03 \x03(\x03\x12\x17\n\x0flexicon_version\x18\x04 \x01(\x03\"i\n\x0cRankResponse\x12,\n\x08\x65ntities\x18\x01 \x03(\x0b\x32\x1a.semnexus.engine.v1.Entity\x12+\n\tunmatched\x18\x02 \x03(\x0b\x32\x18.semnexus.engine.v1.Span\"%\n\tRerankDoc\x12\n\n\x02id\x18\x01 \x01(\x03\x12\x0c\n\x04text\x18\x02 \x01(\t\"K\n\rRerankRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12+\n\x04\x64ocs\x18\x02 \x03(\x0b\x32\x1d.semnexus.engine.v1.RerankDoc\"(\n\x0bRerankScore\x12\n\n\x02id\x18\x01 \x01(\x03\x12\r\n\x05score\x18\x02 \x01(\x01\"P\n\x0eRerankResponse\x12/\n\x06scores\x18\x01 \x03(\x0b\x32\x1f.semnexus.engine.v1.RerankScore\x12\r\n\x05model\x18\x02 \x01(\t\"\x0f\n\rStatusRequest\"\x80\x01\n\x0eStatusResponse\x12\x0f\n\x07version\x18\x01 \x01(\t\x12\x17\n\x0flexicon_version\x18\x02 \x01(\x03\x12\x14\n\x0clexicon_size\x18\x03 \x01(\x05\x12\x17\n\x0f\x65mbedding_model\x18\x04 \x01(\t\x12\x15\n\rembedding_dim\x18\x05 \x01(\x05\x32\xcf\x04\n\rEngineService\x12R\n\x07\x41nalyze\x12\".semnexus.engine.v1.AnalyzeRequest\x1a#.semnexus.engine.v1.AnalyzeResponse\x12L\n\x05\x45mbed\x12 .semnexus.engine.v1.EmbedRequest\x1a!.semnexus.engine.v1.EmbedResponse\x12[\n\nDictSearch\x12%.semnexus.engine.v1.DictSearchRequest\x1a&.semnexus.engine.v1.DictSearchResponse\x12R\n\x07\x45xtract\x12\".semnexus.engine.v1.ExtractRequest\x1a#.semnexus.engine.v1.ExtractResponse\x12I\n\x04Rank\x12\x1f.semnexus.engine.v1.RankRequest\x1a .semnexus.engine.v1.RankResponse\x12O\n\x06Rerank\x12!.semnexus.engine.v1.RerankRequest\x1a\".semnexus.engine.v1.RerankResponse\x12O\n\x06Status\x12!.semnexus.engine.v1.StatusRequest\x1a\".semnexus.engine.v1.StatusResponseBKZIgithub.com/cjw331819353-ux/SemNexus/gen/semnexus_proto/engine/v1;enginev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'semnexus_proto.engine.v1.engine_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
-  _globals['DESCRIPTOR']._serialized_options = b'Z3github.com/semnexus/semnexus/gen/engine/v1;enginev1'
+  _globals['DESCRIPTOR']._serialized_options = b'ZIgithub.com/cjw331819353-ux/SemNexus/gen/semnexus_proto/engine/v1;enginev1'
   _globals['_ANALYZEREQUEST']._serialized_start=61
   _globals['_ANALYZEREQUEST']._serialized_end=138
   _globals['_ANALYSIS']._serialized_start=140
@@ -49,41 +49,41 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_DICTSEARCHREQUEST']._serialized_start=574
   _globals['_DICTSEARCHREQUEST']._serialized_end=696
   _globals['_DOCHIT']._serialized_start=698
-  _globals['_DOCHIT']._serialized_end=770
-  _globals['_DICTSEARCHRESPONSE']._serialized_start=772
-  _globals['_DICTSEARCHRESPONSE']._serialized_end=834
-  _globals['_CANDIDATE']._serialized_start=837
-  _globals['_CANDIDATE']._serialized_end=993
-  _globals['_RULEMATCH']._serialized_start=995
-  _globals['_RULEMATCH']._serialized_end=1077
-  _globals['_ENTITY']._serialized_start=1080
-  _globals['_ENTITY']._serialized_end=1278
-  _globals['_SPAN']._serialized_start=1280
-  _globals['_SPAN']._serialized_end=1348
-  _globals['_EXTRACTREQUEST']._serialized_start=1350
-  _globals['_EXTRACTREQUEST']._serialized_end=1420
-  _globals['_EXTRACTRESPONSE']._serialized_start=1423
-  _globals['_EXTRACTRESPONSE']._serialized_end=1595
-  _globals['_HYBRIDHIT']._serialized_start=1597
-  _globals['_HYBRIDHIT']._serialized_end=1701
-  _globals['_FALLBACKRESULT']._serialized_start=1703
-  _globals['_FALLBACKRESULT']._serialized_end=1804
-  _globals['_RANKREQUEST']._serialized_start=1807
-  _globals['_RANKREQUEST']._serialized_end=1981
-  _globals['_RANKRESPONSE']._serialized_start=1983
-  _globals['_RANKRESPONSE']._serialized_end=2088
-  _globals['_RERANKDOC']._serialized_start=2090
-  _globals['_RERANKDOC']._serialized_end=2127
-  _globals['_RERANKREQUEST']._serialized_start=2129
-  _globals['_RERANKREQUEST']._serialized_end=2204
-  _globals['_RERANKSCORE']._serialized_start=2206
-  _globals['_RERANKSCORE']._serialized_end=2246
-  _globals['_RERANKRESPONSE']._serialized_start=2248
-  _globals['_RERANKRESPONSE']._serialized_end=2328
-  _globals['_STATUSREQUEST']._serialized_start=2330
-  _globals['_STATUSREQUEST']._serialized_end=2345
-  _globals['_STATUSRESPONSE']._serialized_start=2348
-  _globals['_STATUSRESPONSE']._serialized_end=2476
-  _globals['_ENGINESERVICE']._serialized_start=2479
-  _globals['_ENGINESERVICE']._serialized_end=3070
+  _globals['_DOCHIT']._serialized_end=812
+  _globals['_DICTSEARCHRESPONSE']._serialized_start=814
+  _globals['_DICTSEARCHRESPONSE']._serialized_end=876
+  _globals['_CANDIDATE']._serialized_start=879
+  _globals['_CANDIDATE']._serialized_end=1035
+  _globals['_RULEMATCH']._serialized_start=1037
+  _globals['_RULEMATCH']._serialized_end=1119
+  _globals['_ENTITY']._serialized_start=1122
+  _globals['_ENTITY']._serialized_end=1320
+  _globals['_SPAN']._serialized_start=1322
+  _globals['_SPAN']._serialized_end=1390
+  _globals['_EXTRACTREQUEST']._serialized_start=1392
+  _globals['_EXTRACTREQUEST']._serialized_end=1462
+  _globals['_EXTRACTRESPONSE']._serialized_start=1465
+  _globals['_EXTRACTRESPONSE']._serialized_end=1637
+  _globals['_HYBRIDHIT']._serialized_start=1639
+  _globals['_HYBRIDHIT']._serialized_end=1743
+  _globals['_FALLBACKRESULT']._serialized_start=1745
+  _globals['_FALLBACKRESULT']._serialized_end=1846
+  _globals['_RANKREQUEST']._serialized_start=1849
+  _globals['_RANKREQUEST']._serialized_end=2023
+  _globals['_RANKRESPONSE']._serialized_start=2025
+  _globals['_RANKRESPONSE']._serialized_end=2130
+  _globals['_RERANKDOC']._serialized_start=2132
+  _globals['_RERANKDOC']._serialized_end=2169
+  _globals['_RERANKREQUEST']._serialized_start=2171
+  _globals['_RERANKREQUEST']._serialized_end=2246
+  _globals['_RERANKSCORE']._serialized_start=2248
+  _globals['_RERANKSCORE']._serialized_end=2288
+  _globals['_RERANKRESPONSE']._serialized_start=2290
+  _globals['_RERANKRESPONSE']._serialized_end=2370
+  _globals['_STATUSREQUEST']._serialized_start=2372
+  _globals['_STATUSREQUEST']._serialized_end=2387
+  _globals['_STATUSRESPONSE']._serialized_start=2390
+  _globals['_STATUSRESPONSE']._serialized_end=2518
+  _globals['_ENGINESERVICE']._serialized_start=2521
+  _globals['_ENGINESERVICE']._serialized_end=3112
 # @@protoc_insertion_point(module_scope)

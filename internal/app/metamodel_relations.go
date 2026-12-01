@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -112,6 +113,10 @@ func (s *Service) AddTermRelation(ctx context.Context, tx pgx.Tx, actor domain.P
 		return nil, err
 	}
 	switch {
+	case in.RelType == "denotes" && (from.TermType != "concept" || to.TermType == "concept"):
+		return nil, domain.Invalid("denotes 必須從 concept 指向非 concept 術語")
+	case in.RelType == "equivalent_in_scope" && !scopeDeclared(in.Props["scope"]):
+		return nil, domain.Invalid("equivalent_in_scope 必須提供 props.scope")
 	case to.ID == from.ID:
 		return nil, domain.Invalid("to: 不能指向自己")
 	case in.RelType == "is_a" && to.TermType != from.TermType:
@@ -133,7 +138,7 @@ func (s *Service) AddTermRelation(ctx context.Context, tx pgx.Tx, actor domain.P
 	if err != nil {
 		return nil, err
 	}
-	if in.RelType == "is_a" || in.RelType == "value_of" {
+	if in.RelType == "is_a" || in.RelType == "value_of" || in.RelType == "denotes" {
 		if err := addDeps(ctx, tx, from.ID, in.RelType, to); err != nil {
 			return nil, err
 		}
@@ -186,6 +191,40 @@ func (s *Service) DeleteTermRelation(ctx context.Context, tx pgx.Tx, actor domai
 
 // ---------------- 實體關係 ----------------
 
+// RelationRoles 區分同一實體在不同關係中的業務含義與可選性。
+type RelationRoles struct {
+	FromRole     *string `json:"from_role,omitempty"`
+	ToRole       *string `json:"to_role,omitempty"`
+	Label        *string `json:"label,omitempty"`
+	InverseLabel *string `json:"inverse_label,omitempty"`
+	Optional     *bool   `json:"optional,omitempty"`
+}
+
+// RelationVerification 指向最近一次資料抽樣證據。
+type RelationVerification struct {
+	VerificationState string     `json:"verification_state,omitempty"`
+	VerifiedAt        *time.Time `json:"verified_at,omitempty"`
+	EvidenceID        *int64     `json:"evidence_id,omitempty"`
+}
+
+// merge 更新明確提供的角色欄位，保留其他標籤與可選性。
+func (v *RelationRoles) merge(in EntityRelationIn) {
+	for _, key := range in.RoleKeys {
+		switch key {
+		case "from_role":
+			v.FromRole = in.FromRole
+		case "to_role":
+			v.ToRole = in.ToRole
+		case "label":
+			v.Label = in.Label
+		case "inverse_label":
+			v.InverseLabel = in.InverseLabel
+		case "optional":
+			v.Optional = in.Optional
+		}
+	}
+}
+
 // JoinKeyIn 一對關聯鍵：from 屬於起點實體，to 屬於終點實體。
 type JoinKeyIn struct {
 	From any `json:"from"`
@@ -194,6 +233,8 @@ type JoinKeyIn struct {
 
 // EntityRelationIn 新增 / 修改實體關係；Domain 用於解析省略業務域的術語編碼。
 type EntityRelationIn struct {
+	RelationRoles
+	RoleKeys    []string    `json:"-"`
 	Domain      string      `json:"domain,omitempty"`
 	From        any         `json:"from,omitempty"`
 	To          any         `json:"to,omitempty"`
@@ -213,6 +254,9 @@ type JoinKeyOut struct {
 
 // EntityRelationOut 實體關係。
 type EntityRelationOut struct {
+	RelationRoles
+	RelationVerification
+	Pending     bool         `json:"pending,omitempty"`
 	ID          int64        `json:"id"`
 	From        *TermRefOut  `json:"from"`
 	To          *TermRefOut  `json:"to"`
@@ -224,6 +268,8 @@ type EntityRelationOut struct {
 
 // entityRelRow 是 entity_relation 的一行；JoinKeys 為存儲形態 [{"from":id,"to":id}]。
 type entityRelRow struct {
+	RelationRoles
+	RelationVerification
 	ID          int64
 	From, To    int64
 	Name        string
@@ -234,14 +280,14 @@ type entityRelRow struct {
 
 // queryEntityRelations 讀取符合條件的實體關係行。
 func queryEntityRelations(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]entityRelRow, error) {
-	rows, err := tx.Query(ctx, `SELECT id, from_entity_id, to_entity_id, name, cardinality, join_keys, description
+	rows, err := tx.Query(ctx, `SELECT id, from_entity_id, to_entity_id, name, cardinality, join_keys, description,from_role,to_role,label,inverse_label,optional,verification_state,verified_at,evidence_id
 		FROM entity_relation `+cond+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (entityRelRow, error) {
 		var x entityRelRow
-		err := r.Scan(&x.ID, &x.From, &x.To, &x.Name, &x.Cardinality, &x.JoinKeys, &x.Description)
+		err := r.Scan(&x.ID, &x.From, &x.To, &x.Name, &x.Cardinality, &x.JoinKeys, &x.Description, &x.FromRole, &x.ToRole, &x.Label, &x.InverseLabel, &x.Optional, &x.VerificationState, &x.VerifiedAt, &x.EvidenceID)
 		return x, err
 	})
 }
@@ -266,7 +312,7 @@ func entityRelationsOut(ctx context.Context, tx pgx.Tx, rows []entityRelRow) ([]
 			from, to := k["from"], k["to"]
 			keys = append(keys, JoinKeyOut{From: refOf(m, &from), To: refOf(m, &to)})
 		}
-		out = append(out, &EntityRelationOut{ID: r.ID, From: refOf(m, &r.From), To: refOf(m, &r.To), Name: r.Name,
+		out = append(out, &EntityRelationOut{RelationRoles: r.RelationRoles, RelationVerification: r.RelationVerification, ID: r.ID, From: refOf(m, &r.From), To: refOf(m, &r.To), Name: r.Name,
 			Cardinality: r.Cardinality, JoinKeys: keys, Description: r.Description})
 	}
 	return out, nil
@@ -385,7 +431,7 @@ func (s *Service) ListEntityRelations(ctx context.Context, tx pgx.Tx, entity str
 }
 
 // CreateEntityRelation 新增實體關係；同一對實體下關係名唯一。
-func (s *Service) CreateEntityRelation(ctx context.Context, tx pgx.Tx, actor domain.Principal, in EntityRelationIn) (*EntityRelationOut, error) {
+func (s *Service) createRelationNow(ctx context.Context, tx pgx.Tx, actor domain.Principal, in EntityRelationIn) (*EntityRelationOut, error) {
 	r, err := s.resolverFor(ctx, tx, in.Domain)
 	if err != nil {
 		return nil, err
@@ -409,8 +455,8 @@ func (s *Service) CreateEntityRelation(ctx context.Context, tx pgx.Tx, actor dom
 	}
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO entity_relation (from_entity_id, to_entity_id, name, cardinality, join_keys,
-		description, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		from.ID, to.ID, *in.Name, *in.Cardinality, keys, in.Description, actor.Name).Scan(&id)
+		description, created_by,from_role,to_role,label,inverse_label,optional) VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9,$10,$11,coalesce($12,true)) RETURNING id`,
+		from.ID, to.ID, *in.Name, *in.Cardinality, keys, in.Description, actor.Name, in.FromRole, in.ToRole, in.Label, in.InverseLabel, in.Optional).Scan(&id)
 	if isUniqueViolation(err) {
 		return nil, domain.Conflict("實體關係已存在：%s -[%s]-> %s", from.label(), *in.Name, to.label())
 	}
@@ -424,11 +470,12 @@ func (s *Service) CreateEntityRelation(ctx context.Context, tx pgx.Tx, actor dom
 }
 
 // UpdateEntityRelation 修改實體關係的名稱、基數、關聯鍵或說明（兩端實體不可改，需要時刪除重建）。
-func (s *Service) UpdateEntityRelation(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, in EntityRelationIn) (*EntityRelationOut, error) {
+func (s *Service) updateRelationNow(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, in EntityRelationIn) (*EntityRelationOut, error) {
 	row, err := getEntityRelation(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
+	row.RelationRoles.merge(in)
 	if in.Name != nil {
 		row.Name = *in.Name
 	}
@@ -451,7 +498,8 @@ func (s *Service) UpdateEntityRelation(ctx context.Context, tx pgx.Tx, actor dom
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE entity_relation SET name = $2, cardinality = $3, join_keys = $4, description = $5,
-		updated_at = now() WHERE id = $1`, id, row.Name, row.Cardinality, row.JoinKeys, row.Description)
+		from_role=$6,to_role=$7,label=$8,inverse_label=$9,optional=$10,
+ verification_state=CASE WHEN (cardinality,join_keys) IS DISTINCT FROM ($3::varchar,$4::jsonb) THEN 'stale' ELSE verification_state END,updated_at=now() WHERE id=$1`, id, row.Name, row.Cardinality, row.JoinKeys, row.Description, row.FromRole, row.ToRole, row.Label, row.InverseLabel, row.Optional)
 	if isUniqueViolation(err) {
 		return nil, domain.Conflict("同一對實體之間已有同名關係：%s", row.Name)
 	}
@@ -465,7 +513,7 @@ func (s *Service) UpdateEntityRelation(ctx context.Context, tx pgx.Tx, actor dom
 }
 
 // DeleteEntityRelation 刪除實體關係。
-func (s *Service) DeleteEntityRelation(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64) error {
+func (s *Service) deleteRelationNow(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64) error {
 	if _, err := getEntityRelation(ctx, tx, id); err != nil {
 		return err
 	}

@@ -53,6 +53,20 @@ func (s *server) defaultDomain(domain *string) *string {
 	return nil
 }
 
+// selectedRelease 優先採用明確的發布，current 依請求的域或預設業務域選擇啟用指針。
+func (s *server) selectedRelease(release, domain *string) *string {
+	if release != nil || s.cfg.DefaultRelease == "" {
+		return release
+	}
+	ref := s.cfg.DefaultRelease
+	if ref == "current" {
+		if d := s.defaultDomain(domain); d != nil {
+			ref = *d + "@current"
+		}
+	}
+	return &ref
+}
+
 // queryDomain 以顯式域為優先。已指定發布時使用其依賴閉包，未固定發布才套用部署的預設域。
 func (s *server) queryDomain(domain, release *string) *string {
 	if release != nil && *release != "" && (domain == nil || *domain == "") {
@@ -264,6 +278,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"verbose": withDefault(prop("boolean", "true 返回未裁剪的完整結構，一般不需要"), false),
 		}, "text"),
 	}, func(ctx context.Context, in normalizeIn) (any, error) {
+		in.Release = s.selectedRelease(in.Release, in.Domain)
 		r, err := s.client.Normalize(ctx, in.Text, s.queryDomain(in.Domain, in.Release), in.Dataset, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
@@ -291,6 +306,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"top_k":     withDefault(intRange(prop("integer", "返回條數"), 1, 20), 5),
 		}, "query"),
 	}, func(ctx context.Context, in searchIn) (any, error) {
+		in.Release = s.selectedRelease(in.Release, in.Domain)
 		p := SearchParams{Release: in.Release, Query: in.Query, Subject: in.Subject, TopK: in.TopK, Include: []string{"bindings", "aliases"}}
 		if d := s.queryDomain(in.Domain, in.Release); d != nil {
 			p.Domains = []string{*d}
@@ -318,6 +334,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"dataset": optional("string", datasetDesc),
 		}, "phrases"),
 	}, func(ctx context.Context, in resolveIn) (any, error) {
+		in.Release = s.selectedRelease(in.Release, in.Domain)
 		r, err := s.client.Resolve(ctx, in.Phrases, s.queryDomain(in.Domain, in.Release), in.Dataset, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
@@ -330,7 +347,15 @@ func (s *server) registerTools(srv *sdk.Server) {
 			if truthy(xm["hit"]) {
 				hit = shapeHit(obj(xm["hit"]))
 			}
-			results = append(results, map[string]any{"phrase": xm["phrase"], "hit": hit})
+			item := map[string]any{"phrase": xm["phrase"], "hit": hit}
+			if len(arr(xm["models"])) > 0 {
+				item["models"] = xm["models"]
+			}
+			if truthy(xm["need_confirm"]) {
+				item["need_confirm"] = true
+				item["clarification"] = xm["clarification"]
+			}
+			results = append(results, item)
 		}
 		return clean(map[string]any{"query_id": rm["query_id"], "release": rm["release"], "results": results}), nil
 	})
@@ -344,6 +369,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"term_id": prop("integer", "術語 id，取自其他工具返回的 term.id"),
 		}, "term_id"),
 	}, func(ctx context.Context, in termIn) (any, error) {
+		in.Release = s.selectedRelease(in.Release, nil)
 		r, err := s.client.GetTerm(ctx, in.TermID, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
@@ -351,16 +377,33 @@ func (s *server) registerTools(srv *sdk.Server) {
 		return r, nil
 	})
 
+	addTool(srv, &sdk.Tool{Name: "explain_rule", Description: "讀取決策表、分類門檻與套用參數後的解釋。", Annotations: readOnly,
+		InputSchema: object(map[string]*jsonschema.Schema{
+			"term_id":    intRange(prop("integer", "規則術語 id"), 1, -1),
+			"parameters": prop("object", "本次說明使用的參數覆寫，省略時採用宣告的預設值"),
+			"release":    optional("string", releaseDesc)}, "term_id")}, func(ctx context.Context, in struct {
+		termIn
+		Parameters map[string]any `json:"parameters"`
+	}) (any, error) {
+		out, err := s.client.ExplainRule(ctx, in.TermID, s.selectedRelease(in.Release, nil), in.Parameters)
+		if err != nil {
+			return nil, s.toolError(err)
+		}
+		return out, nil
+	})
+
 	for _, tool := range []struct {
 		name, description string
 		read              func(context.Context, int64, *string) (any, error)
 	}{
+		{"get_semantic_model", "讀取已發布的角色路徑、事實實體與授權分析矩陣。", s.client.SemanticModel},
 		{"explain_metric", "展開指標的計算口徑。節點包含原子度量、聚合、派生規則、時間週期、複合公式與已登記綁定。", s.client.ExplainMetric},
 		{"get_entity_model", "讀取已發布實體的粒度、屬性、主鍵、實體關係、指標與規則。", s.client.EntityModel},
 	} {
 		addTool(srv, &sdk.Tool{Name: tool.name, Description: tool.description, Annotations: readOnly,
 			InputSchema: object(map[string]*jsonschema.Schema{"term_id": intRange(prop("integer", "術語 id，來自搜尋或歸一化"), 1, -1),
 				"release": optional("string", releaseDesc)}, "term_id")}, func(ctx context.Context, in termIn) (any, error) {
+			in.Release = s.selectedRelease(in.Release, nil)
 			out, err := tool.read(ctx, in.TermID, in.Release)
 			if err != nil {
 				return nil, s.toolError(err)
@@ -383,6 +426,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"dataset":  optional("string", datasetDesc),
 		}, "term_ids"),
 	}, func(ctx context.Context, in mappingIn) (any, error) {
+		in.Release = s.selectedRelease(in.Release, nil)
 		r, err := s.client.LookupBindings(ctx, in.TermIDs, in.Dataset, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)
@@ -473,6 +517,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 			"max_segments": withDefault(intRange(prop("integer", "最多分析的句子數"), 1, 500), 200),
 		}, "text"),
 	}, func(ctx context.Context, in extractIn) (any, error) {
+		in.Release = s.selectedRelease(in.Release, in.Domain)
 		r, err := s.extractCandidates(ctx, in.Text, s.queryDomain(in.Domain, in.Release), in.MinCount, in.MaxSegments, in.Release)
 		if err != nil {
 			return nil, s.toolError(err)

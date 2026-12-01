@@ -68,10 +68,31 @@ bindings:
     values: [VIP3, VIP4]
 
   # 元模型屬性的物理位置。指標從度量與規則逐層展開到這些綁定。
-  - {term: ecommerce/order.id, source: demo_dw, dataset: dw.dwd_order, field: order_id, role: key}
-  - {term: ecommerce/order.buyer_id, source: demo_dw, dataset: dw.dwd_order, field: buyer_id, role: key}
-  - {term: ecommerce/order.status, source: demo_dw, dataset: dw.dwd_order, field: order_status, role: dimension}
-  - {term: ecommerce/order.pay_amt, source: demo_dw, dataset: dw.dwd_order, field: pay_amt, role: metric}
-  - {term: ecommerce/order.pay_time, source: demo_dw, dataset: dw.dwd_order, field: pay_time, role: dimension}
+  - {term: ecommerce/order.id, source: demo_dw, dataset: dw.v_order_detail, field: order_id, role: key}
+  - {term: ecommerce/order.buyer_id, source: demo_dw, dataset: dw.v_order_detail, field: buyer_id, role: key}
+  - {term: ecommerce/order.status, source: demo_dw, dataset: dw.v_order_detail, field: order_status, role: dimension}
+  - {term: ecommerce/order.pay_amt, source: demo_dw, dataset: dw.v_order_detail, field: pay_amt, role: metric}
+  - {term: ecommerce/order.pay_time, source: demo_dw, dataset: dw.v_order_detail, field: pay_time, role: dimension}
   - {term: ecommerce/buyer.id, source: demo_dw, dataset: dw.dim_customer, field: customer_id, role: key}
   - {term: ecommerce/buyer.level, source: demo_dw, dataset: dw.dim_customer, field: customer_level, role: dimension}
+  - {term: ecommerce/order.cost, source: demo_dw, dataset: dw.v_order_detail, field: cost_amt, role: metric}
+  - {term: ecommerce/order.refund, source: demo_dw, dataset: dw.v_order_detail, field: refund_amt, role: metric}
+  - {term: ecommerce/order.refund_days, source: demo_dw, dataset: dw.v_order_detail, field: refund_days, role: filter}
+  - {term: ecommerce/order.region, source: demo_dw, dataset: dw.v_order_detail, field: region_id, role: key}
+  - {term: ecommerce/order.store, source: demo_dw, dataset: dw.v_order_detail, field: store_id, role: key}
+  - {term: ecommerce/order.product, source: demo_dw, dataset: dw.v_order_detail, field: product_id, role: key}
+  - {term: ecommerce/order.day, source: demo_dw, dataset: dw.v_order_detail, field: pay_day, role: key}
+  - {term: ecommerce/region.id, source: demo_dw, dataset: dw.dim_region, field: id, role: key}
+  - {term: ecommerce/region.province, source: demo_dw, dataset: dw.dim_region, field: province, role: dimension}
+  - {term: ecommerce/region.city, source: demo_dw, dataset: dw.dim_region, field: city, role: dimension}
+  - {term: ecommerce/store.id, source: demo_dw, dataset: dw.dim_store, field: id, role: key}
+  - {term: ecommerce/store.region, source: demo_dw, dataset: dw.dim_store, field: region_id, role: key}
+  - {term: ecommerce/product.id, source: demo_dw, dataset: dw.dim_product, field: id, role: key}
+  - {term: ecommerce/product.category, source: demo_dw, dataset: dw.dim_product, field: category, role: dimension}
+  - {term: ecommerce/calendar.id, source: demo_dw, dataset: dw.dim_date, field: day_key, role: key}
+  - {term: ecommerce/calendar.year, source: demo_dw, dataset: dw.dim_date, field: year_no, role: dimension}
+  - {term: ecommerce/calendar.month, source: demo_dw, dataset: dw.dim_date, field: month_key, role: dimension}
+  - {term: ecommerce/calendar.day, source: demo_dw, dataset: dw.dim_date, field: day_key, role: dimension}
+  - {term: ecommerce/stock.id, source: demo_dw, dataset: dw.inventory, field: id, role: key}
+  - {term: ecommerce/stock.day, source: demo_dw, dataset: dw.inventory, field: stock_day, role: dimension}
+  - {term: ecommerce/stock.qty, source: demo_dw, dataset: dw.inventory, field: qty, role: metric}

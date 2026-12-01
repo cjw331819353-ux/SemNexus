@@ -8,9 +8,11 @@ import (
 
 // Doc 是單一路召回的檢索文件，同一術語可能有多個別名與定義文件。
 type Doc struct {
-	TermID     int64
-	Kind, Text string
-	Score      float64
+	Ambiguous     bool
+	Clarification string
+	TermID        int64
+	Kind, Text    string
+	Score         float64
 }
 
 // Match 記錄該通道第一次命中的術語排名及原始分數，供 explain 與消歧使用。
@@ -31,11 +33,13 @@ type Channel struct {
 
 // Hit 是合併同一術語的結果，保留原始向量相似度供歸一化的兜底片段判斷。
 type Hit struct {
-	TermID    int64
-	Score     float64
-	Matches   []Match
-	Lexical   bool
-	VectorSim *float64
+	Ambiguous     bool
+	Clarification string
+	TermID        int64
+	Score         float64
+	Matches       []Match
+	Lexical       bool
+	VectorSim     *float64
 }
 
 // RoundScore 對外保留四位小數，與 Python 的四捨六入五成雙一致。
@@ -53,16 +57,22 @@ func Fuse(channels []Channel, k int, boosts map[int64]float64) []Hit {
 		total += ch.Weight
 		seen := make(map[int64]bool)
 		for _, doc := range ch.Docs {
-			if seen[doc.TermID] {
-				continue
-			}
-			seen[doc.TermID] = true
-			rank := len(seen)
 			h := byID[doc.TermID]
 			if h == nil {
 				h = &Hit{TermID: doc.TermID}
 				byID[doc.TermID] = h
 			}
+			if doc.Ambiguous {
+				h.Ambiguous = true
+				if h.Clarification == "" {
+					h.Clarification = doc.Clarification
+				}
+			}
+			if seen[doc.TermID] {
+				continue
+			}
+			seen[doc.TermID] = true
+			rank := len(seen)
 			h.Score += ch.Weight / float64(k+rank)
 			h.Matches = append(h.Matches, Match{ch.Name, rank, RoundScore(doc.Score), doc.Kind, doc.Text})
 			if ch.Name == "vector" {

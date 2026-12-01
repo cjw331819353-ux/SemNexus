@@ -3,7 +3,7 @@
 1. 業務域 / 主題域 / 術語 / 黑話
 2. 註冊演示數倉（docker-compose 的 MySQL 服務 warehouse，庫 dw、crm）為 SQL 數據源 demo_dw 並同步表結構
 3. 註冊 OpenAPI 數據源 trade_api（內聯 scripts/demo/trade_api.yaml）並同步接口
-4. 導入元模型草稿，補齊物理綁定，按依賴順序審批並凍結 ecommerce@demo-v1
+4. 先建立 demo-v1，再以同一變更集發布 demo-v2 並驗證角色、證據與回復
 5. 導入映射清單 scripts/demo/bindings.yaml（術語 → 表字段 / API 字段）
 
     make seed
@@ -150,6 +150,17 @@ def publish_demo_term(c: SemNexusClient, term_id: int, *, updated: bool = False)
         c.transition(term_id, "approve")
 
 
+def approve_group(c: SemNexusClient, report: dict) -> None:
+    """提交並一次核准匯入的整批依賴，重跑遇到相同內容時直接沿用。"""
+    group = report.get("change_set")
+    if group:
+        url = f"/change-sets/{group['code']}"
+        c.request("POST", url+":submit")
+        result = c.request("POST", url+":approve", json={"comment": "演示模型与字段绑定已核对"})
+        if result["state"] != "approved":
+            raise RuntimeError(f"批次未核准 {result}")
+
+
 def main() -> None:
     """匯入域、來源、模型與映射，發布前建立完整快照，再以讀取接口驗證示例。"""
     with SemNexusClient() as c:
@@ -190,17 +201,39 @@ def main() -> None:
                 + (f"，错误：{run['error']}" if run["error"] else "")
             )
 
-        model = c.import_metamodel((DEMO / "metamodel.yaml").read_text(encoding="utf-8"))
+        tags = {r["tag"] for r in c.request("GET", "/domains/ecommerce/releases")}
+        bindings = yaml.safe_load((DEMO / "bindings.yaml").read_text(encoding="utf-8"))
+        if "demo-v1" not in tags:
+            first = c.import_metamodel((DEMO / "metamodel-v1.yaml").read_text(encoding="utf-8"), change_set="demo_v1")
+            known = {t["code"] for t in TERMS} | {i["code"] for i in first["items"]}
+            c.import_bindings({**bindings, "bindings": [b for b in bindings["bindings"] if b["term"].split("/")[-1] in known]})
+            for term_id in base_terms:
+                publish_demo_term(c, term_id)
+            approve_group(c, first)
+            c.request("POST", "/domains/ecommerce/releases", json={"tag": "demo-v1"})
+        model = c.import_metamodel((DEMO / "metamodel.yaml").read_text(encoding="utf-8"), change_set="demo_v2")
         print(f"model 新增 {model['created']}，更新 {model['updated']}，未变 {model['unchanged']}")
         res = c.import_bindings((DEMO / "bindings.yaml").read_text(encoding="utf-8"))
         print(f"bind  新增 {res['created']}，更新 {res['updated']}，未变 {res['unchanged']}")
 
-        for term_id in base_terms:
-            publish_demo_term(c, term_id)
-        for item in model["items"]:
-            if item["kind"] != "entity_relation":
-                publish_demo_term(c, item["id"], updated=item["action"] == "update")
-        ignore_conflict(c.request, "POST", "/domains/ecommerce/releases", json={"tag": "demo-v1"})
+        approve_group(c, model)
+        if "demo-v2" not in tags:
+            wrong = next(i for i in model["items"] if i["code"] == "incorrect_single_order")
+            proof = c.request("POST", f"/entity-relations/{wrong['id']}:verify")
+            if proof["state"] != "failed":
+                raise RuntimeError(f"基数反例未被识别 {proof}")
+            for code in ("date_levels", "geo_levels"):
+                proof = c.request("POST", f"/hierarchies/ecommerce:{code}:verify")
+                if proof["state"] != "passed":
+                    raise RuntimeError(f"层级 {code} 验证未通过 {proof}")
+            c.request("POST", "/domains/ecommerce/releases", json={"tag": "demo-v2"})
+            for tag in ("demo-v2", "demo-v1", "demo-v2"):
+                c.request("POST", f"/domains/ecommerce/releases/{tag}:activate")
+                active = c.request("GET", "/domains/ecommerce/releases/current")
+                if active["tag"] != tag:
+                    raise RuntimeError("演示发布指针切换失败")
+        matrix = c.request("GET", "/models/ecommerce:sales_model", params={"release": "ecommerce@demo-v2"})
+        print(f"model {matrix['model']['name']} · {len(matrix['roles'])} 个角色 · {len(matrix['matrix'])} 项分析契约")
         for code in ("pay_amount", "pay_buyers", "pay_amount_30d", "avg_order_value"):
             explanation = c.explain_metric(f"ecommerce:{code}", release="ecommerce@demo-v1")
             if not explanation["modeled"]:

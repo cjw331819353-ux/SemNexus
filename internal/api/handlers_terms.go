@@ -21,6 +21,19 @@ func termRef(w http.ResponseWriter, r *http.Request, wantAction bool) (int64, st
 	return id, action, true
 }
 
+// readGovernance 保留明確出現的鍵，讓局部修改、修訂與清單沿用同一組治理欄位。
+func readGovernance(b *body) (app.Governance, []string) {
+	g := app.Governance{Steward: b.str("steward", false, true, 0, 128), Tags: b.strings("tags", false, nil), Scope: b.object("scope", true),
+		ValidFrom: b.str("valid_from", false, true, 0, 10), ValidTo: b.str("valid_to", false, true, 0, 10), ExternalIRI: b.str("external_iri", false, true, 0, 0)}
+	var keys []string
+	for _, k := range []string{"steward", "tags", "scope", "valid_from", "valid_to", "external_iri"} {
+		if b.has(k) {
+			keys = append(keys, k)
+		}
+	}
+	return g, keys
+}
+
 // readAlias 校驗一個別名輸入（術語創建時的 aliases[] 與單獨添加別名共用）。
 func readAlias(b *body) app.AliasIn {
 	in := app.AliasIn{
@@ -29,6 +42,15 @@ func readAlias(b *body) app.AliasIn {
 		ScopeDomain:  b.str("scope_domain", false, true, 0, 0),
 		ScopeSubject: b.str("scope_subject", false, true, 0, 0),
 		Weight:       b.number("weight", 0, 3),
+	}
+	if v := b.str("locale", false, false, 1, 16); v != nil {
+		in.Locale = *v
+	}
+	in.Clarification = b.str("clarification", false, true, 0, 0)
+	if b.has("ambiguous") {
+		if v := b.boolean("ambiguous", true); v != nil {
+			in.Ambiguous = *v
+		}
 	}
 	if v := b.enum("alias_type", false, domain.AliasTypes); v != nil {
 		in.AliasType = *v
@@ -83,6 +105,7 @@ func (s *Server) createTerm(w http.ResponseWriter, r *http.Request) {
 		Extra:      b.object("extra", false),
 		Spec:       b.object("spec", true),
 	}
+	in.Governance, in.GovernanceKeys = readGovernance(b)
 	b.list("aliases", func(_ int, item *body) { in.Aliases = append(in.Aliases, readAlias(item)) })
 	if err := b.err(); err != nil {
 		writeError(w, r, err)
@@ -135,6 +158,7 @@ func (s *Server) updateTerm(w http.ResponseWriter, r *http.Request) {
 		SetExtra: b.has("extra"), Extra: b.object("extra", false),
 		SetSpec: b.has("spec"), Spec: b.object("spec", true),
 	}
+	in.Governance, in.GovernanceKeys = readGovernance(b)
 	note := b.str("change_note", false, true, 0, 2000) // 已發布術語的修訂說明
 	if err := b.err(); err != nil {
 		writeError(w, r, err)
@@ -170,20 +194,24 @@ func (s *Server) termAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var replacedBy *int64
-	if action == "deprecate" {
+	var comment *string
+	if action == "deprecate" || action == "approve" || action == "reject" {
 		b, err := readBody(r, true)
 		if err != nil {
 			writeError(w, r, err)
 			return
 		}
-		replacedBy = b.integer("replaced_by", false, true)
+		comment = b.str("comment", false, true, 0, 2000)
+		if action == "deprecate" {
+			replacedBy = b.integer("replaced_by", false, true)
+		}
 		if err := b.err(); err != nil {
 			writeError(w, r, err)
 			return
 		}
 	}
 	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) {
-		return s.svc.Transition(r.Context(), t, p, id, action, replacedBy)
+		return s.svc.Transition(r.Context(), t, p, id, action, replacedBy, comment)
 	})
 	respond(w, r, http.StatusOK, out, err)
 }

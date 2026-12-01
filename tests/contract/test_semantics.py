@@ -166,8 +166,13 @@ def test_semantic_flow(api, ids):
     assert set(top["aliases"]) == {"GMV", "流水"}
     assert 0 < top["score"] <= 1 and r["query_id"]
 
-    r = ok(api.reader.post(f"{V1}/search", json={"query": "大客", "domains": [B]}))
-    assert r["hits"][0]["term"]["code"] == "key_account"
+    def search_key_account():
+        """等待 B2B 術語自己的索引完成，再核對業務域內的別名排序。"""
+        result = ok(api.reader.post(f"{V1}/search", json={"query": "大客", "domains": [B]}))
+        assert result["hits"] and result["hits"][0]["term"]["code"] == "key_account"
+        return result
+
+    r = eventually(search_key_account)
     assert all(h["term"]["domain"] != D for h in r["hits"])
 
     r = ok(api.reader.post(f"{V1}/search", json={"query": "成交", "subject": f"{D}.trade"}))

@@ -19,9 +19,11 @@ func readModelTerm(b *body, typ, owner string) app.TermCreate {
 			in.TermType = *v
 		}
 	}
+	in.Governance, in.GovernanceKeys = readGovernance(b)
+	b.list("aliases", func(_ int, a *body) { in.Aliases = append(in.Aliases, readAlias(a)) })
 	spec := map[string]any{}
 	for key := range b.m {
-		if slices.Contains([]string{"code", "name", "definition"}, key) || (typ == "attribute" && key == "term_type") || (typ == "entity" && key == "attributes") {
+		if slices.Contains([]string{"code", "name", "definition", "aliases"}, key) || slices.Contains(in.GovernanceKeys, key) || (typ == "attribute" && key == "term_type") || (typ == "entity" && key == "attributes") {
 			continue
 		}
 		spec[key] = b.value(key, false)
@@ -46,11 +48,15 @@ func parseModelImport(r *http.Request) (app.ModelImport, error) {
 		return in, err
 	}
 	in.Domain = deref(b.pattern("domain", true, domain.CodePattern))
-	if v := b.integer("version", false, false); v != nil && *v != 1 {
-		b.fail("version", "只支持 1")
+	in.Version = 1
+	if v := b.integer("version", false, false); v != nil {
+		in.Version = *v
+		if *v != 1 && *v != 2 {
+			b.fail("version", "只支持 1 或 2")
+		}
 	}
 	for k := range b.m {
-		if !slices.Contains([]string{"version", "domain", "entities", "attributes", "time_expressions", "rules", "metrics", "entity_relations"}, k) {
+		if !slices.Contains([]string{"version", "domain", "models", "hierarchies", "concepts", "dim_values", "term_relations", "entities", "attributes", "time_expressions", "rules", "metrics", "entity_relations"}, k) {
 			b.fail(k, "不支持的清單字段")
 		}
 	}
@@ -63,7 +69,7 @@ func parseModelImport(r *http.Request) (app.ModelImport, error) {
 		term.Domain = in.Domain
 		in.Terms = append(in.Terms, term)
 	}
-	for _, group := range []struct{ key, typ string }{{"entities", "entity"}, {"attributes", "attribute"}, {"time_expressions", "time_expr"}, {"rules", "rule"}, {"metrics", "metric"}} {
+	for _, group := range []struct{ key, typ string }{{"hierarchies", "hierarchy"}, {"concepts", "concept"}, {"entities", "entity"}, {"attributes", "attribute"}, {"dim_values", "dim_value"}, {"time_expressions", "time_expr"}, {"rules", "rule"}, {"metrics", "metric"}, {"models", "model"}} {
 		b.list(group.key, func(_ int, item *body) {
 			t := readModelTerm(item, group.typ, "")
 			add(t, item)
@@ -72,17 +78,21 @@ func parseModelImport(r *http.Request) (app.ModelImport, error) {
 			}
 		})
 	}
+	b.list("term_relations", func(_ int, row *body) {
+		in.TermRelations = append(in.TermRelations, app.ManifestTermRelation{From: row.value("from", true), TermRelationIn: app.TermRelationIn{To: row.value("to", true), RelType: deref(row.enum("rel_type", true, domain.RelationTypes)), Props: row.object("props", true)}})
+	})
 	b.list("entity_relations", func(_ int, item *body) {
 		for k := range item.m {
-			if !slices.Contains([]string{"from", "to", "name", "cardinality", "description", "join_keys"}, k) {
+			if !slices.Contains([]string{"from", "to", "name", "cardinality", "description", "join_keys", "from_role", "to_role", "label", "inverse_label", "optional"}, k) {
 				item.fail(k, "不支持的實體關係字段")
 			}
 		}
 		in.Relations = append(in.Relations, app.EntityRelationIn{Domain: in.Domain, From: item.value("from", true), To: item.value("to", true),
 			Name: item.pattern("name", true, domain.CodePattern), Cardinality: item.enum("cardinality", true, domain.Cardinalities),
 			JoinKeys: readJoinKeys(item, true), Description: item.str("description", false, true, 0, 0), SetJoinKeys: true, SetDescription: true})
+		readRelationRoles(item, &in.Relations[len(in.Relations)-1])
 	})
-	n := len(in.Terms) + len(in.Relations)
+	n := len(in.Terms) + len(in.Relations) + len(in.TermRelations)
 	if n < 1 || n > 5000 {
 		b.fail("清單", "必須提供 1 到 5000 個對象或關係")
 	}
@@ -105,6 +115,7 @@ func (s *Server) importMetamodel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	in.ChangeSet = r.URL.Query().Get("change_set")
 	out, err := tx(s, r, func(t pgx.Tx) (*app.ModelImportOut, error) { return s.svc.ImportModel(r.Context(), t, p, in, dry) })
 	status := http.StatusOK
 	if out != nil && out.Errors > 0 && !dry {

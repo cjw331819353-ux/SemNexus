@@ -4,6 +4,8 @@
 // - 引擎是無狀態計算服務：不寫平台數據庫、不做權限判斷。
 // - 詞典由引擎按 lexicon_version 緩存；請求攜帶核心當前的詞典版本，引擎發現落後時
 //   調用核心的內部接口 GET /internal/v1/lexicon 拉取已發布術語與別名快照。
+// - 指定語義發布的請求以 gRPC metadata semnexus-release-id 攜帶正整數 id。
+//   Analyze / DictSearch / Extract / Rank 使用該發布獨立的詞典及分詞器，由內部詞典接口的 release_id 參數載入。
 // - 所有 span（start / end）都是原文中的字符偏移（Unicode code point，左閉右開）；
 //   引擎的文本歸一化保證與原文等長，因此偏移可直接用於原文。
 // - id 為 0 表示「無」（proto3 標量沒有 null）。

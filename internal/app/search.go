@@ -119,7 +119,7 @@ func (s *Service) recall(ctx context.Context, tx pgx.Tx, f searchScope, q prepar
 		}
 		docs := make([]retrieval.Doc, len(found))
 		for i, h := range found {
-			docs[i] = retrieval.Doc{TermID: h.TermId, Kind: h.DocKind, Text: h.Text, Score: h.Score}
+			docs[i] = retrieval.Doc{TermID: h.TermId, Kind: h.DocKind, Text: h.Text, Score: h.Score, Ambiguous: h.Ambiguous, Clarification: h.Clarification}
 		}
 		channels = append(channels, retrieval.Channel{Name: "dict", Weight: cfg.WeightDict, Docs: docs})
 	}
@@ -339,6 +339,22 @@ func (s *Service) Resolve(ctx context.Context, tx pgx.Tx, actor domain.Principal
 		log := map[string]any{"phrase": q.raw, "term_id": nil}
 		if len(out) > 0 {
 			item["hit"] = out[0]
+			models, err := m.modelsForMetric(out[0].termID)
+			if err != nil {
+				return nil, err
+			}
+			if len(models) > 0 {
+				item["models"] = models
+			}
+			// 同字的首選術語也可能有另一個已標記的確切別名，必須保留其澄清問題。
+			for _, h := range hits {
+				if h.Ambiguous {
+					item["need_confirm"] = true
+					item["clarification"] = h.Clarification
+					break
+				}
+			}
+
 			log["term_id"] = out[0].termID
 		}
 		results = append(results, item)

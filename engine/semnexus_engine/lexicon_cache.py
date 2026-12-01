@@ -61,6 +61,9 @@ def build_lexicon(snapshot: dict[str, Any]) -> Lexicon:
                 scope_domain_id=a.get("scope_domain_id"),
                 weight=a.get("weight", 1.0),
                 binding_id=a.get("binding_id"),
+                locale=a.get("locale", "zh"),
+                ambiguous=a.get("ambiguous", False),
+                clarification=a.get("clarification"),
             )
         )
     return Lexicon(int(snapshot["version"]), terms, entries, snapshot.get("domains", {}))

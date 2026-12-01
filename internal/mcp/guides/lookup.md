@@ -1,3 +1,5 @@
+`resolve_terms` 回傳 `need_confirm=true` 時，向使用者提出 `clarification` 中的問題。`term.validity` 提示口徑的生效日或到期日。
+
 ## 流程
 1. `search_terms(query=<用戶提到的詞或描述>, domain=<已知業務域，可空>)`。
    - 可用 `subject="ecommerce.trade"` 限定主題域子樹，`term_type` 限定類型。

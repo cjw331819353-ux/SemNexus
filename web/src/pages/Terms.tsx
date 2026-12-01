@@ -1,8 +1,10 @@
+import { BindingChecks } from "../components/BindingChecks";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
   App,
   Button,
   Divider,
+  Checkbox,
   Drawer,
   Empty,
   Form,
@@ -86,6 +88,7 @@ function TermDrawer({
   const canWrite = role !== "reader";
   const canReview = role === "admin" || role === "reviewer";
   const state = t?.revision?.status ?? t?.status;
+  const [reviewNote,setReviewNote]=useState("");
   /** 同步管理資料與消費視圖，撤回舊校驗結果。 */
   function refresh() {
     info.reload();
@@ -106,7 +109,10 @@ function TermDrawer({
   /** 執行生命週期動作後刷新抽屜與列表。 */
   const transition = async (action: string) => {
     try {
-      await api.post(`/terms/${termId}:${action}`);
+      await api.post(
+        `/terms/${termId}:${action}`,
+        action === "approve" || action === "reject" ? { comment: reviewNote } : undefined,
+      );
       message.success("已更新狀態");
       refresh();
     } catch (e) {
@@ -218,6 +224,11 @@ function TermDrawer({
                       dataSource={aliases.data ?? []}
                       columns={[
                         { title: "文本", dataIndex: "text" },
+                        { title: "語言", dataIndex: "locale" },
+                        {
+                          title: "澄清問題",
+                          render: (_, a) => (a.ambiguous ? (a.clarification ?? "需要確認") : "—"),
+                        },
                         { title: "類型", dataIndex: "alias_type", width: 100 },
                         {
                           title: "作用域",
@@ -253,7 +264,7 @@ function TermDrawer({
                       form={form}
                       layout="inline"
                       onFinish={addAlias}
-                      initialValues={{ alias_type: "slang" }}
+                      initialValues={{ alias_type: "slang", locale: "zh" }}
                       style={{ rowGap: 8 }}
                     >
                       <Form.Item name="text" rules={[{ required: true, message: "請輸入別名" }]}>
@@ -261,6 +272,15 @@ function TermDrawer({
                       </Form.Item>
                       <Form.Item name="alias_type">
                         <Select options={ALIAS_TYPES} style={{ width: 120 }} />
+                      </Form.Item>
+                      <Form.Item name="locale" label="語言">
+                        <Input maxLength={16} style={{ width: 72 }} />
+                      </Form.Item>
+                      <Form.Item name="ambiguous" valuePropName="checked">
+                        <Checkbox>多義</Checkbox>
+                      </Form.Item>
+                      <Form.Item name="clarification">
+                        <Input placeholder="澄清問題" />
                       </Form.Item>
                       <Form.Item name="scope_domain">
                         <DomainSelect allowClear placeholder="全局" style={{ minWidth: 130 }} />
@@ -285,7 +305,10 @@ function TermDrawer({
                         ))}
                       </Space>
                     ) : (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未綁定，可在「清單導入」中批量添加" />
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="尚未綁定，可在「清單導入」中批量添加"
+                      />
                     )}
                   </Space>
                 ),
@@ -317,7 +340,7 @@ function TermDrawer({
                               : "模型需要修正"
                             : "尚未建立結構化定義"
                         }
-                        description={validation.issues.map((i) => (
+                        description={[...validation.issues, ...(validation.warnings ?? [])].map((i) => (
                           <div key={i.path + i.message}>
                             <code>{i.path}</code> {i.message}
                           </div>
@@ -331,7 +354,8 @@ function TermDrawer({
                         <pre className="model-json">
                           {JSON.stringify(
                             t.spec,
-                            (_key, v) => (v && typeof v === "object" && "domain" in v && "code" in v ? refCode(v) : v),
+                            (_key, v) =>
+                              v && typeof v === "object" && "domain" in v && "code" in v ? refCode(v) : v,
                             2,
                           )}
                         </pre>
@@ -344,6 +368,20 @@ function TermDrawer({
                       </>
                     )}
                   </div>
+                ),
+              },
+              {
+                key: "verification",
+                label: "綁定與審核",
+                children: (
+                  <BindingChecks
+                    id={t.id}
+                    writable={canWrite}
+                    reviewer={canReview}
+                    restricted={t.spec?.sensitivity === "restricted"}
+                    note={reviewNote}
+                    onNote={setReviewNote}
+                  />
                 ),
               },
               { key: "versions", label: "版本", children: <TermVersions key={t.version} id={t.id} /> },

@@ -15,10 +15,20 @@ import (
 	"github.com/cjw331819353-ux/SemNexus/internal/store"
 )
 
-// releaseID 只接受完整的發布引用。0 代表即時視圖，拼錯或不存在的發布回傳錯誤。
+// releaseID 解析明確標籤或可唯一選定的目前發布。0 代表即時視圖。
 func (s *Service) releaseID(ctx context.Context, tx pgx.Tx, ref string) (int64, error) {
 	if ref == "" {
 		return 0, nil
+	}
+	if ref == "current" {
+		ids, err := int64Column(ctx, tx, "SELECT active_release_id FROM business_domain WHERE active_release_id IS NOT NULL ORDER BY id LIMIT 2")
+		if err != nil {
+			return 0, err
+		}
+		if len(ids) != 1 {
+			return 0, domain.Invalid("請指定業務域 domain@current")
+		}
+		return ids[0], nil
 	}
 	d, tag, err := ParseReleaseRef(ref)
 	if err != nil {
@@ -29,6 +39,53 @@ func (s *Service) releaseID(ctx context.Context, tx pgx.Tx, ref string) (int64, 
 		return 0, err
 	}
 	return r.ID, nil
+}
+
+// releaseForIDs 以術語歸屬域解析 current。跨域批量讀取則要求恰有一個啟用發布包含全部術語。
+func releaseForIDs(ctx context.Context, tx pgx.Tx, release string, ids []int64) (string, error) {
+	if release != "current" || len(ids) == 0 {
+		return release, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT d.code FROM term t JOIN business_domain d ON d.id=t.domain_id WHERE t.id=ANY($1)`, ids)
+	if err != nil {
+		return "", err
+	}
+	domains, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	if len(domains) == 1 {
+		return domains[0] + "@current", nil
+	}
+	rows, err = tx.Query(ctx, `SELECT d.code FROM business_domain d WHERE d.active_release_id IS NOT NULL AND NOT EXISTS(
+		SELECT FROM unnest($1::bigint[]) target(id) WHERE NOT EXISTS(SELECT FROM release_item i WHERE i.release_id=d.active_release_id AND i.term_id=target.id)) LIMIT 2`, ids)
+	if err != nil {
+		return "", err
+	}
+	choices, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	if len(choices) != 1 {
+		return "", domain.Invalid("請指定包含全部術語的發布 domain@tag")
+	}
+	return choices[0] + "@current", nil
+}
+
+// termReleaseID 從公開路徑的域限定編碼或術語 id 取得 current 所屬的域。
+func (s *Service) termReleaseID(ctx context.Context, tx pgx.Tx, release, term string) (int64, error) {
+	if release == "current" {
+		if code, _, ok := strings.Cut(term, ":"); ok {
+			release = code + "@current"
+		} else if id, ok := parsePositive(term); ok {
+			var err error
+			release, err = releaseForIDs(ctx, tx, release, []int64{id})
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	return s.releaseID(ctx, tx, release)
 }
 
 // engineContext 將已在平台庫驗證的發布 id 傳給引擎，整次請求共用對應的詞典與分詞器。
@@ -100,6 +157,12 @@ func (t *TermOut) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	switch domain.SpecKind(t.TermType) {
+	case "model":
+		t.Spec = &AnalysisModel{}
+	case "hierarchy":
+		t.Spec = &HierarchySpec[TermRefOut]{}
+	case "concept":
+		t.Spec = &ConceptSpec{}
 	case "metric":
 		t.Spec = &MetricSpecOut{}
 	case "entity":
@@ -163,7 +226,26 @@ func (m *modelReader) dimensions(id int64, spec *MetricSpecOut) ([]*TermRefOut, 
 		return dims, nil
 	}
 	m.dims[id] = nil
-	dims := append([]*TermRefOut{}, spec.Dimensions...)
+	dims := []*TermRefOut{}
+	for _, dim := range spec.Dimensions {
+		if dim.TermType != "hierarchy" {
+			dims = append(dims, dim)
+			continue
+		}
+		h, err := m.term(dim.ID)
+		if err != nil {
+			return nil, err
+		}
+		if def, ok := h.Spec.(*HierarchySpec[TermRefOut]); ok {
+			for _, l := range def.Levels {
+				if l.Attr != nil && !slices.ContainsFunc(dims, func(v *TermRefOut) bool { return v.ID == l.Attr.ID }) {
+					a := *l.Attr
+					a.Via = dim.Via
+					dims = append(dims, &a)
+				}
+			}
+		}
+	}
 	if len(dims) == 0 {
 		upstream := spec.FormulaRefs
 		if spec.Base != nil {
@@ -200,6 +282,10 @@ func (m *modelReader) dimensions(id int64, spec *MetricSpecOut) ([]*TermRefOut, 
 // summary 選取查詢消費方需要的元模型字段，完整條件與公式留在術語上下文。
 func (m *modelReader) summary(t *TermOut) (any, error) {
 	switch v := t.Spec.(type) {
+	case *HierarchySpec[TermRefOut]:
+		return v, nil
+	case *ConceptSpec:
+		return v, nil
 	case *MetricSpecOut:
 		dims, err := m.dimensions(t.ID, v)
 		return map[string]any{"kind": v.Kind, "dimensions": dims, "aggregation": v.Aggregation, "additivity": v.Additivity, "unit": v.Unit, "default_time_grain": v.DefaultTimeGrain}, err
@@ -223,6 +309,9 @@ func (m *modelReader) specSummaries(ids []int64) (map[int64]any, error) {
 	if m.release == 0 {
 		var err error
 		modeled, err = int64Column(m.ctx, m.tx, `SELECT term_id FROM entity_def WHERE term_id=ANY($1)
+			UNION ALL SELECT term_id FROM concept_def WHERE term_id=ANY($1)
+ UNION ALL SELECT term_id FROM model_def WHERE term_id=ANY($1)
+ UNION ALL SELECT term_id FROM hierarchy_def WHERE term_id=ANY($1)
 			UNION ALL SELECT term_id FROM attribute_def WHERE term_id=ANY($1)
 			UNION ALL SELECT term_id FROM metric_def WHERE term_id=ANY($1)
 			UNION ALL SELECT term_id FROM rule_def WHERE term_id=ANY($1)`, ids)
@@ -263,10 +352,21 @@ func (m *modelReader) specSummaries(ids []int64) (map[int64]any, error) {
 // queryBindings 批量讀取本次查詢的有效綁定或凍結綁定，保留呼叫方指定的空集合與順序。
 func (f searchScope) queryBindings(ctx context.Context, tx pgx.Tx, ids []int64, keepNull bool) (map[int64]bindingSet, error) {
 	if f.ReleaseID == 0 {
-		return bindings(ctx, tx, ids, f.DatasetID, keepNull)
+		out, err := bindings(ctx, tx, ids, f.DatasetID, keepNull)
+		if err != nil || domain.RequestPrincipal(ctx).Has("reviewer") {
+			return out, err
+		}
+		restricted, err := int64Column(ctx, tx, "SELECT term_id FROM attribute_def WHERE term_id=ANY($1) AND sensitivity='restricted'", ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range restricted {
+			out[id] = bindingSet{Fields: []bindingJSON{}, Values: []bindingJSON{}}
+		}
+		return out, nil
 	}
 	out := map[int64]bindingSet{}
-	rows, err := tx.Query(ctx, `SELECT id,snapshot->'field_bindings',snapshot->'value_mappings' FROM release_term
+	rows, err := tx.Query(ctx, `SELECT id,snapshot->'field_bindings',snapshot->'value_mappings',coalesce(snapshot#>>'{term,spec,sensitivity}','') FROM release_term
 		WHERE release_id=$1 AND id=ANY($2)`, f.ReleaseID, ids)
 	if err != nil {
 		return nil, err
@@ -275,8 +375,12 @@ func (f searchScope) queryBindings(ctx context.Context, tx pgx.Tx, ids []int64, 
 	for rows.Next() {
 		var id int64
 		var b bindingSet
-		if err := rows.Scan(&id, &b.Fields, &b.Values); err != nil {
+		var sensitivity string
+		if err := rows.Scan(&id, &b.Fields, &b.Values, &sensitivity); err != nil {
 			return nil, err
+		}
+		if sensitivity == "restricted" && !domain.RequestPrincipal(ctx).Has("reviewer") {
+			b = bindingSet{Fields: []bindingJSON{}, Values: []bindingJSON{}}
 		}
 		for _, list := range []*[]bindingJSON{&b.Fields, &b.Values} {
 			filtered := []bindingJSON{}
@@ -333,6 +437,10 @@ func (m *modelReader) context(id int64) (*TermContext, error) {
 			return nil, err
 		}
 	}
+	if a, ok := c.Term.Spec.(*AttributeSpecOut); ok && optional(a.Sensitivity) == "restricted" && !domain.RequestPrincipal(m.ctx).Has("reviewer") {
+		c.FieldBindings = []bindingJSON{}
+		c.ValueMappings = []bindingJSON{}
+	}
 	m.terms[id] = c.Term
 	return c, nil
 }
@@ -351,9 +459,54 @@ func (m *modelReader) ref(ref, typ string) (int64, error) {
 	return id, err
 }
 
+// metricAnchor 從相同發布的基礎指標、度量和實體快照推導錨點，使獨立發布的實體修改能反映正確歷史口徑。
+func (m *modelReader) metricAnchor(id int64, seen map[int64]bool) (*TermRefOut, error) {
+	if seen[id] {
+		return nil, nil
+	}
+	seen[id] = true
+	t, err := m.term(id)
+	if err != nil {
+		return nil, err
+	}
+	metric, ok := t.Spec.(*MetricSpecOut)
+	if !ok {
+		return nil, nil
+	}
+	if metric.TimeAttr != nil {
+		return metric.TimeAttr, nil
+	}
+	if metric.Base != nil {
+		return m.metricAnchor(metric.Base.ID, seen)
+	}
+	if metric.Measure == nil {
+		return nil, nil
+	}
+	attr, err := m.term(metric.Measure.ID)
+	if err != nil {
+		return nil, err
+	}
+	a, ok := attr.Spec.(*AttributeSpecOut)
+	if !ok || a.Entity == nil {
+		return nil, nil
+	}
+	entity, err := m.term(a.Entity.ID)
+	if err != nil {
+		return nil, err
+	}
+	e, ok := entity.Spec.(*EntitySpecOut)
+	if !ok {
+		return nil, nil
+	}
+	if optional(e.TemporalMode) == "snapshot" {
+		return e.SnapshotTime, nil
+	}
+	return e.EventTime, nil
+}
+
 // ExplainMetric 以根指標和去重的依賴節點列出計算口徑。每個節點保留完整 spec 與物理綁定。
 func (s *Service) ExplainMetric(ctx context.Context, tx pgx.Tx, ref, release string) (map[string]any, error) {
-	rid, err := s.releaseID(ctx, tx, release)
+	rid, err := s.termReleaseID(ctx, tx, release, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +545,12 @@ func (s *Service) ExplainMetric(ctx context.Context, tx pgx.Tx, ref, release str
 				return nil, err
 			}
 			c.EffectiveDimensions = dims
+			spec.EffectiveTime, err = m.metricAnchor(cur, map[int64]bool{})
+			if err != nil {
+				return nil, err
+			}
 			add(spec.Measure)
+			add(spec.EffectiveTime)
 			add(spec.Base)
 			add(spec.TimePeriod)
 			for _, rs := range [][]*TermRefOut{spec.Modifiers, spec.FormulaRefs, dims} {
@@ -400,7 +558,24 @@ func (s *Service) ExplainMetric(ctx context.Context, tx pgx.Tx, ref, release str
 					add(r)
 				}
 			}
+		case *AttributeSpecOut:
+			if spec.Entity != nil {
+				entity, err := m.term(spec.Entity.ID)
+				if err != nil {
+					return nil, err
+				}
+				if e, ok := entity.Spec.(*EntitySpecOut); ok {
+					add(e.EventTime)
+					add(e.SnapshotTime)
+					add(e.ValidFrom)
+					add(e.ValidTo)
+				}
+			}
 		case *RuleSpecOut:
+			c.RuleExplanation, err = describeRule(spec, nil)
+			if err != nil {
+				return nil, err
+			}
 			collectConditionIDs(spec.Condition, &queue)
 		}
 	}
@@ -418,7 +593,7 @@ func publishedRef(t *TermOut) *TermRefOut {
 
 // EntityModelAtRelease 由歷史屬性與度量的歸屬重建模型，關聯鍵取發布時凍結的實體關係。
 func (s *Service) EntityModelAtRelease(ctx context.Context, tx pgx.Tx, ref, release string) (*EntityModelOut, error) {
-	rid, err := s.releaseID(ctx, tx, release)
+	rid, err := s.termReleaseID(ctx, tx, release, ref)
 	if err != nil {
 		return nil, err
 	}

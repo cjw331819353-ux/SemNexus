@@ -30,6 +30,9 @@ class LexEntry:
     scope_domain_id: int | None = None
     weight: float = 1.0
     binding_id: int | None = None
+    locale: str = "zh"
+    ambiguous: bool = False
+    clarification: str | None = None
 
 
 class Lexicon:

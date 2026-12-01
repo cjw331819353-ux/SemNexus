@@ -173,6 +173,10 @@ def _run_flow(api, warehouse, dom, wh, src, schema, terms):
     assert kinds["api"]["api"]["method"] == "GET" and kinds["api"]["json_path"] == "$.data.gmv"
     vm_api = next(v for v in ents["vip"]["value_mappings"] if v["dataset_kind"] == "api")
     assert vm_api["location"] == "query" and vm_api["values"] == ["VIP3", "VIP4"]
+    field_rows = ok(api.reader.get(f"{V1}/terms/{terms['revenue']['id']}/field-bindings"))
+    remote = next(row for row in field_rows if row["dataset_kind"] == "api")
+    evidence = ok(api.writer.post(f"{V1}/field-bindings/{remote['id']}:verify"))
+    assert evidence["state"] == "unsupported" and "rows" not in evidence["result"]
 
     # ---- 字段消失 → missing、綁定下線、健康檢查報告 ----
     warehouse.drop_column(schema, "orders", "amount")

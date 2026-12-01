@@ -1,5 +1,19 @@
 import { DownloadOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag } from "antd";
+import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+} from "antd";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -26,7 +40,10 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
   const [params, setParams] = useSearchParams();
   const domains = useDomains();
   const domain = params.get("domain") ?? (domains.data?.length === 1 ? domains.data[0].code : undefined);
-  const releases = useQuery(() => (domain ? api.get<Release[]>(`/domains/${domain}/releases`) : null), [domain]);
+  const releases = useQuery(
+    () => (domain ? api.get<Release[]>(`/domains/${domain}/releases`) : null),
+    [domain],
+  );
   const tag = params.get("tag") ?? releases.data?.[0]?.tag;
   const from = params.get("from") ?? undefined;
   const root = `/domains/${domain}/releases`;
@@ -42,6 +59,8 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
   const [frozen, setFrozen] = useState<Ref>();
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [strict, setStrict] = useState(false);
+  const [preview, setPreview] = useState<{ affected_terms: Ref[]; diff: ReleaseDiff }>();
   const [error, setError] = useState<unknown>();
   const [form] = Form.useForm<{ tag: string; notes?: string }>();
   /** 收錄域內已發布術語與其依賴後，選中服務端回傳的標籤。 */
@@ -49,7 +68,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
     setSaving(true);
     setError(undefined);
     try {
-      const r = await api.post<Release>(root, v);
+      const r = await api.post<Release>(root + (strict ? "?strict=true" : ""), v);
       setCreating(false);
       form.resetFields();
       releases.reload();
@@ -59,6 +78,27 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
       setError(e);
     } finally {
       setSaving(false);
+    }
+  }
+  /** 預覽候選標籤並列出受影響的下游，確認後才建立正式發布。 */
+  async function previewRelease() {
+    try {
+      const v = await form.validateFields();
+      setPreview(await api.post(root + "?dry_run=true&strict=" + strict, v));
+      setError(undefined);
+    } catch (e) {
+      setError(e);
+    }
+  }
+  /** 將選中的可用標籤設為目前口徑，重新載入列表與詳情。 */
+  async function activate() {
+    try {
+      await api.post(path + ":activate");
+      releases.reload();
+      details.reload();
+      message.success("已切換目前發布");
+    } catch (e) {
+      setError(e);
     }
   }
   /** 退役只改變標籤狀態，保留凍結內容與匯出入口。 */
@@ -127,7 +167,9 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
           />
         )}
       </div>
-      <ErrorAlert error={domains.error ?? releases.error ?? details.error ?? diff.error ?? (!creating && error)} />
+      <ErrorAlert
+        error={domains.error ?? releases.error ?? details.error ?? diff.error ?? (!creating && error)}
+      />
       {!domain && <Empty description="選擇業務域以檢視發布" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
       {domain && releases.data?.length === 0 && <Empty description="此業務域尚無發布" />}
       {d && (
@@ -142,7 +184,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
               </div>
               <Space wrap>
                 <Tag color={d.status === "retired" ? "default" : "green"}>
-                  {d.status === "retired" ? "已退役" : "使用中"}
+                  {d.status === "retired" ? "已退役" : d.current ? "目前啟用" : "可啟用"}
                 </Tag>
                 <Button
                   icon={<DownloadOutlined />}
@@ -151,6 +193,9 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
                 >
                   匯出 YAML
                 </Button>
+                {reviewer && !d.current && d.status !== "retired" && (
+                  <Button onClick={activate}>啟用此版本</Button>
+                )}
                 {reviewer && d.status !== "retired" && (
                   <Popconfirm title={`退役 ${d.ref}？`} onConfirm={retire}>
                     <Button danger>退役</Button>
@@ -168,7 +213,9 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
                 allowClear
                 placeholder="與上次發布比較"
                 value={from}
-                options={releases.data?.filter((r) => r.tag !== tag).map((r) => ({ value: r.tag, label: r.tag }))}
+                options={releases.data
+                  ?.filter((r) => r.tag !== tag)
+                  .map((r) => ({ value: r.tag, label: r.tag }))}
                 onChange={(v) => setParams({ domain: d.domain, tag: d.tag, ...(v ? { from: v } : {}) })}
               />
             </div>
@@ -234,11 +281,14 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
           title={`建立 ${domain} 發布`}
           okText="建立發布"
           onOk={() => form.submit()}
-          onCancel={() => setCreating(false)}
+          onCancel={() => {
+            setCreating(false);
+            setPreview(undefined);
+          }}
           confirmLoading={saving}
         >
           <ErrorAlert error={error} />
-          <Form layout="vertical" form={form} onFinish={create}>
+          <Form layout="vertical" form={form} onFinish={create} onValuesChange={() => setPreview(undefined)}>
             <Form.Item
               name="tag"
               label="標籤"
@@ -252,6 +302,26 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
             >
               <Input placeholder="例如 2026.12" />
             </Form.Item>
+            <Form.Item>
+              <Checkbox
+                checked={strict}
+                onChange={(e) => {
+                  setStrict(e.target.checked);
+                  setPreview(undefined);
+                }}
+              >
+                嚴格檢查綁定
+              </Checkbox>
+            </Form.Item>
+            <Form.Item>
+              <Button onClick={previewRelease}>預覽發布影響</Button>
+            </Form.Item>
+            {preview && (
+              <Alert
+                message={`相對 ${preview.diff.from ?? "首次發布"} 影響 ${preview.affected_terms.length} 項`}
+                description={preview.affected_terms.map((t) => t.name).join("、")}
+              />
+            )}
             <Form.Item name="notes" label="發布說明">
               <Input.TextArea maxLength={2000} />
             </Form.Item>

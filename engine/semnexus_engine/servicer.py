@@ -170,7 +170,8 @@ class EngineServicer(pb_grpc.EngineServiceServicer):
         hits = dict_search(lex, request.query, flt, request.limit or 50)
         return pb.DictSearchResponse(
             hits=[
-                pb.DocHit(term_id=h.term_id, score=h.score, doc_kind=h.doc_kind, text=h.text)
+                pb.DocHit(term_id=h.term_id, score=h.score, doc_kind=h.doc_kind, text=h.text,
+                          ambiguous=h.ambiguous, clarification=h.clarification)
                 for h in hits
             ]
         )

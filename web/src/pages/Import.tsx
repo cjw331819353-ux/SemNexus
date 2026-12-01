@@ -26,7 +26,7 @@ bindings:
     values: [VIP3, VIP4]
 `;
 
-const MODEL_SAMPLE = `version: 1
+const MODEL_SAMPLE = `version: 2
 domain: ecommerce
 entities:
   - code: invoice
@@ -40,7 +40,11 @@ metrics:
 `;
 
 type ImportRow = Omit<ManifestItem, "kind"> & { kind: string; code?: string };
-type ImportResult = Omit<ManifestResult, "items"> & { items: ImportRow[]; detail?: string };
+type ImportResult = Omit<ManifestResult, "items"> & {
+  items: ImportRow[];
+  detail?: string;
+  warnings?: { path: string; message: string }[];
+};
 
 const ACTION_TAG: Record<ManifestItem["action"], { color: string; text: string }> = {
   create: { color: "success", text: "新增" },
@@ -53,11 +57,27 @@ const ACTION_TAG: Record<ManifestItem["action"], { color: string; text: string }
  * 清單導入頁支援元模型與字段映射，可預演變動，再正式套用。
  * 任意一條出錯時整批不落庫，後端返回 422 和逐條結果，這裡統一展示。
  */
-export default function ImportPage({ writable }: { writable: boolean }) {
+export default function ImportPage({ writable, reviewer }: { writable: boolean; reviewer: boolean }) {
   const { message } = App.useApp();
   const [mode, setMode] = useState<"bindings" | "metamodel">("bindings");
   const [drafts, setDrafts] = useState({ bindings: SAMPLE, metamodel: MODEL_SAMPLE });
   const text = drafts[mode];
+  const [batch, setBatch] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
+  const [batchState, setBatchState] = useState("");
+  /** 在同一清單頁查看或推進批次，將審核意見送入批次記錄。 */
+  async function reviewBatch(action: string) {
+    try {
+      const root = "/change-sets/" + encodeURIComponent(batch);
+      const state = action
+        ? await request<{ state: string }>("POST", root + ":" + action, { json: { comment: reviewNote } })
+        : await request<{ state: string }>("GET", root);
+      setBatchState(state.state);
+      setErr(undefined);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  }
   const [result, setResult] = useState<ImportResult>();
   const [err, setErr] = useState<string>();
   const [loading, setLoading] = useState<"dry" | "apply">();
@@ -70,13 +90,19 @@ export default function ImportPage({ writable }: { writable: boolean }) {
       const r = await request<ImportResult>("POST", `/${mode}:import`, {
         raw: text,
         contentType: "application/yaml",
-        query: { dry_run: dryRun },
+        query: { dry_run: dryRun, change_set: mode === "metamodel" && batch ? batch : undefined },
       });
       setResult(r);
       if (r.applied) message.success(`已導入：新增 ${r.created}，更新 ${r.updated}`);
     } catch (e) {
       // 422 的響應體就是逐條結果
-      if (e instanceof ApiError && e.status === 422 && e.body && typeof e.body === "object" && "items" in e.body) {
+      if (
+        e instanceof ApiError &&
+        e.status === 422 &&
+        e.body &&
+        typeof e.body === "object" &&
+        "items" in e.body
+      ) {
         setResult(e.body as ImportResult);
       } else {
         setResult(undefined);
@@ -105,6 +131,42 @@ export default function ImportPage({ writable }: { writable: boolean }) {
         }}
       />
       <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {mode === "metamodel" && (
+          <div className="toolbar">
+            <Input
+              aria-label="變更集編碼"
+              placeholder="變更集編碼（選填）"
+              value={batch}
+              onChange={(e) => {
+                setBatch(e.target.value);
+                setBatchState("");
+              }}
+            />
+            <Button disabled={!batch} onClick={() => reviewBatch("")}>
+              查看狀態
+            </Button>
+          </div>
+        )}
+        {mode === "metamodel" && batch && (
+          <div className="toolbar">
+            <Input
+              aria-label="審核意見"
+              placeholder="審核意見"
+              value={reviewNote}
+              onChange={(e) => setReviewNote(e.target.value)}
+            />
+            {batchState && <Tag>{batchState}</Tag>}
+            <Button disabled={!writable} onClick={() => reviewBatch("submit")}>
+              整批送審
+            </Button>
+            {reviewer && (
+              <>
+                <Button onClick={() => reviewBatch("approve")}>核准</Button>
+                <Button onClick={() => reviewBatch("reject")}>駁回</Button>
+              </>
+            )}
+          </div>
+        )}
         <Input.TextArea
           className="mono"
           value={text}
@@ -162,6 +224,15 @@ export default function ImportPage({ writable }: { writable: boolean }) {
             <Tag color="processing">更新 {result.updated}</Tag>
             <Tag>未變 {result.unchanged}</Tag>
           </Space>
+          {result.warnings?.map((issue) => (
+            <Alert
+              key={issue.path}
+              type="warning"
+              showIcon
+              message={issue.path}
+              description={issue.message}
+            />
+          ))}
           <Table<ImportRow>
             size="small"
             rowKey={(r) => (mode === "bindings" ? r.index : r.kind + "/" + r.code)}
@@ -200,7 +271,9 @@ export default function ImportPage({ writable }: { writable: boolean }) {
                   <Space direction="vertical" size={2}>
                     <Tag color={ACTION_TAG[r.action].color}>{ACTION_TAG[r.action].text}</Tag>
                     {r.error && (
-                      <span style={{ color: "var(--ant-color-error, #d14343)", fontSize: 12 }}>{r.error}</span>
+                      <span style={{ color: "var(--ant-color-error, #d14343)", fontSize: 12 }}>
+                        {r.error}
+                      </span>
                     )}
                   </Space>
                 ),

@@ -172,6 +172,7 @@ services:
       SEMNEXUS_BASE_URL: http://gateway/api/v1
       SEMNEXUS_API_KEY: ${SEMNEXUS_MCP_API_KEY:-dev-reader-key}
       SEMNEXUS_DEFAULT_DOMAIN: ${SEMNEXUS_DEFAULT_DOMAIN:-}
+      SEMNEXUS_MCP_DEFAULT_RELEASE: ${SEMNEXUS_MCP_DEFAULT_RELEASE:-}
     ports: ["8001:8001"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8001/healthz"]

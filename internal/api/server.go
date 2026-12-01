@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"crypto/subtle"
 	"log/slog"
 	"net/http"
@@ -36,12 +35,9 @@ func NewServer(pool, lexiconPool *pgxpool.Pool, svc *app.Service, console config
 	return &Server{pool: pool, lexiconPool: lexiconPool, svc: svc, keys: svc.Config.APIKeys, oidc: identity.NewOIDC(console)}
 }
 
-type ctxKey struct{}
-
 // principal 取出鑑權中間件放入上下文的調用方。
 func principal(r *http.Request) domain.Principal {
-	p, _ := r.Context().Value(ctxKey{}).(domain.Principal)
-	return p
+	return domain.RequestPrincipal(r.Context())
 }
 
 // authenticate 優先驗證明確提供的服務憑據，瀏覽器則以當前工作階段及 CSRF 憑據識別。
@@ -58,7 +54,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				writeError(w, r, err)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, account.Principal())))
+			next.ServeHTTP(w, r.WithContext(domain.WithPrincipal(r.Context(), account.Principal())))
 			return
 		}
 		info, ok := s.keys[key]
@@ -66,7 +62,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			writeError(w, r, domain.Unauthorized("API Key 無效"))
 			return
 		}
-		ctx := context.WithValue(r.Context(), ctxKey{}, domain.Principal{Name: info.Name, Role: info.Role})
+		ctx := domain.WithPrincipal(r.Context(), domain.Principal{Name: info.Name, Role: info.Role})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -191,10 +187,22 @@ func (s *Server) Handler() http.Handler {
 			r.Delete("/term-relations/{id}", s.deleteTermRelation)
 			r.Get("/entity-relations", s.listEntityRelations)
 			r.Post("/entity-relations", s.createEntityRelation)
+			r.Post("/entity-relations/{id}:verify", s.verifyRelation)
+			r.Get("/evidence", s.evidenceHistory)
+			r.Post("/hierarchies/{ref}", s.verifyHierarchy)
+			r.Post("/metrics/{ref}/baselines", s.metricBaseline)
+			r.Post("/field-bindings/{id}:verify", s.verifyField)
+			r.Post("/terms/{ref}/value-mappings:verify", s.verifyValues)
 			r.Patch("/entity-relations/{id}", s.updateEntityRelation)
 			r.Delete("/entity-relations/{id}", s.deleteEntityRelation)
 			r.Get("/entities/{ref}/model", s.entityModel)
+			r.Post("/change-sets", s.putChange)
+			r.Get("/change-sets/{ref}", s.changeAction)
+			r.Post("/change-sets/{ref}", s.changeAction)
+			r.Get("/terms/{ref}/reviews", s.termReviews)
 			r.Get("/metrics/{ref}/explain", s.explainMetric)
+			r.Get("/rules/{ref}/explain", s.explainRule)
+			r.Get("/models/{ref}", s.semanticModel)
 
 			// 版本與發布（M5.2）：待審修訂、版本快照、依賴追溯、語義模型發布
 			r.Get("/terms/{ref}/revision", s.getRevision)

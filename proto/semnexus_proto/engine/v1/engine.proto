@@ -96,6 +96,8 @@ message DocHit {
   double score = 2;
   string doc_kind = 3;  // alias | term_name
   string text = 4;
+  bool ambiguous = 5;       // 完整短語命中明確標記的多義別名
+  string clarification = 6; // 詞典中登記的澄清問題
 }
 
 message DictSearchResponse {

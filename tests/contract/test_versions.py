@@ -28,12 +28,14 @@ def test_versions_and_releases(api, ids):
     order = term("order", "訂單", "entity", {})
     order_id = term("order.id", "訂單ID", "attribute",
                     {"entity": "order", "kind": "identifier", "data_type": "string", "is_key": True})
+    anchor = term("order.time", "下單時間", "attribute", {"entity": "order", "kind": "time", "data_type": "date"})
+    ok(api.writer.patch(f"{V1}/terms/{order['id']}", json={"spec": {"temporal_mode":"event", "event_time_attr":"order.time"}}))
     amt = term("order.amt", "訂單金額字段", "attribute", {"entity": "order", "kind": "measure", "data_type": "decimal"})
     amount = term("amount", "金額", "metric", {"kind": "atomic", "measure": "order.amt", "aggregation": "sum"})
     last7 = term("last_7d", "近7天", "time_expr", domain=C)
     amount_7d = term("amount_7d", "近7天金額", "metric",
                      {"kind": "derived", "base": "amount", "time_period": f"{C}:last_7d"})
-    publish(order, order_id, amt, amount, last7, amount_7d)
+    publish(order, order_id, anchor, amt, amount, last7, amount_7d)
 
     # ---------- 版本快照 ----------
     versions = ok(api.reader.get(f"{V1}/terms/{amount['id']}/versions"))
@@ -88,9 +90,9 @@ def test_versions_and_releases(api, ids):
     assert {n["code"] for n in up["nodes"]} == {"amount", "last_7d", "order.amt", "order"}
     assert {"from": amount["id"], "to": amt["id"], "kind": "measure"} in up["edges"]
     down = ok(api.reader.get(f"{V1}/terms/{order['id']}/lineage", params={"direction": "down"}))
-    assert {n["code"] for n in down["nodes"]} == {"order.id", "order.amt", "amount", "amount_7d"}
+    assert {n["code"] for n in down["nodes"]} == {"order.id", "order.time", "order.amt", "amount", "amount_7d"}
     shallow = ok(api.reader.get(f"{V1}/terms/{order['id']}/lineage", params={"direction": "down", "depth": 1}))
-    assert {n["code"] for n in shallow["nodes"]} == {"order.id", "order.amt"}
+    assert {n["code"] for n in shallow["nodes"]} == {"order.id", "order.time", "order.amt"}
     assert api.reader.get(f"{V1}/terms/{order['id']}/lineage", params={"direction": "left"}).status_code == 422
 
     # ---------- 語義模型發布 ----------
@@ -98,7 +100,7 @@ def test_versions_and_releases(api, ids):
     assert api.reviewer.post(f"{V1}/domains/{V}/releases", json={"tag": "bad tag"}).status_code == 422
     assert api.reviewer.post(f"{V1}/domains/{E}/releases", json={"tag": "r1"}).status_code == 409
     r1 = ok(api.reviewer.post(f"{V1}/domains/{V}/releases", json={"tag": "2026.12.1", "notes": "首發"}), 201)
-    assert (r1["ref"], r1["status"], r1["notes"], r1["item_count"]) == (f"{V}@2026.12.1", "active", "首發", 6)
+    assert (r1["ref"], r1["status"], r1["notes"], r1["item_count"]) == (f"{V}@2026.12.1", "active", "首發", 7)
     items = {(i["term"]["domain"], i["term"]["code"]): i["version"] for i in r1["items"]}
     assert items[(C, "last_7d")] == 1 and items[(V, "amount")] == 2  # 跨域依賴按閉包凍結
     assert api.reviewer.post(f"{V1}/domains/{V}/releases", json={"tag": "2026.12.1"}).status_code == 409
@@ -108,7 +110,7 @@ def test_versions_and_releases(api, ids):
     publish(amount)
     draft = term("draft_only", "草稿", "concept")
     r2 = ok(api.reviewer.post(f"{V1}/domains/{V}/releases", json={"tag": "2026.12.2"}), 201)
-    assert r2["item_count"] == 6
+    assert r2["item_count"] == 7
 
     pinned = ok(api.reader.get(f"{V1}/terms/{amount['id']}", params={"release": f"{V}@2026.12.1"}))
     assert (pinned["name"], pinned["version"], pinned["release"]) == ("訂單金額", 2, f"{V}@2026.12.1")
@@ -123,20 +125,20 @@ def test_versions_and_releases(api, ids):
     back = ok(api.reader.get(f"{V1}/domains/{V}/releases/2026.12.1/diff", params={"from": "2026.12.2"}))
     assert [(c["from_version"], c["to_version"]) for c in back["changed"]] == [(3, 2)]
     first = ok(api.reader.get(f"{V1}/domains/{V}/releases/2026.12.1/diff"))
-    assert first["from"] is None and len(first["added"]) == 6
+    assert first["from"] is None and len(first["added"]) == 7
 
     listed = ok(api.reader.get(f"{V1}/domains/{V}/releases"))
     assert [r["tag"] for r in listed] == ["2026.12.2", "2026.12.1"]
-    assert ok(api.reader.get(f"{V1}/domains/{V}/releases/2026.12.1"))["item_count"] == 6
+    assert ok(api.reader.get(f"{V1}/domains/{V}/releases/2026.12.1"))["item_count"] == 7
 
     resp = api.reader.get(f"{V1}/domains/{V}/releases/2026.12.1/manifest")
     assert resp.status_code == 200 and resp.headers["content-type"].startswith("application/yaml")
     manifest = yaml.safe_load(resp.text)
-    assert (manifest["domain"], manifest["release"], len(manifest["terms"])) == (V, "2026.12.1", 6)
+    assert (manifest["domain"], manifest["release"], len(manifest["terms"])) == (V, "2026.12.1", 7)
     names = {t["term"]["code"]: (t["term"]["name"], t["version"]) for t in manifest["terms"]}
     assert names["amount"] == ("訂單金額", 2)
     as_json = ok(api.reader.get(f"{V1}/domains/{V}/releases/2026.12.1/manifest", params={"format": "json"}))
-    assert as_json["release"] == "2026.12.1" and len(as_json["terms"]) == 6
+    assert as_json["release"] == "2026.12.1" and len(as_json["terms"]) == 7
 
     assert api.writer.post(f"{V1}/domains/{V}/releases/2026.12.1:retire").status_code == 403
     assert ok(api.reviewer.post(f"{V1}/domains/{V}/releases/2026.12.1:retire"))["status"] == "retired"

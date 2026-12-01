@@ -265,13 +265,15 @@ class SemNexusClient:
         """導入映射清單：dict（JSON）或 YAML 文本。出錯時拋 SemNexusError(422)。"""
         return self._import("/bindings:import", manifest, dry_run)
 
-    def import_metamodel(self, manifest: dict | str, dry_run: bool = False) -> dict:
+    def import_metamodel(self, manifest: dict | str, dry_run: bool = False, change_set: str | None = None) -> dict:
         """匯入元模型草稿，試跑會校驗引用並回滾整批修改。"""
-        return self._import("/metamodel:import", manifest, dry_run)
+        return self._import("/metamodel:import", manifest, dry_run, change_set)
 
-    def _import(self, path: str, manifest: dict | str, dry_run: bool) -> dict:
+    def _import(self, path: str, manifest: dict | str, dry_run: bool, change_set: str | None = None) -> dict:
         """依輸入型別選擇 JSON 或 YAML，兩種清單共用相同的傳輸格式。"""
-        params = {"dry_run": dry_run}
+        params: dict[str, bool | str] = {"dry_run": dry_run}
+        if change_set:
+            params["change_set"] = change_set
         if isinstance(manifest, str):
             return self.request(
                 "POST",

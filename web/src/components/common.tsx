@@ -56,6 +56,7 @@ export const TERM_TYPE_TEXT: Record<string, string> = {
   entity: "實體",
   rule: "規則",
   time_expr: "時間",
+  hierarchy: "層級", model: "語義模型",
   concept: "概念",
 };
 

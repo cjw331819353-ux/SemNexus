@@ -21,9 +21,10 @@ import (
 
 // Config 是 MCP Server 的運行配置，均來自環境變量。
 type Config struct {
-	BaseURL       string // REST 地址（含 /api/v1），SEMNEXUS_BASE_URL
-	APIKey        string // 調用 REST 用的 API Key，SEMNEXUS_API_KEY
-	DefaultDomain string // 工具未傳 domain 時使用的業務域，SEMNEXUS_DEFAULT_DOMAIN
+	DefaultRelease string // MCP 的預設發布選擇，current 代表業務域啟用的版本。
+	BaseURL        string // REST 地址（含 /api/v1），SEMNEXUS_BASE_URL
+	APIKey         string // 調用 REST 用的 API Key，SEMNEXUS_API_KEY
+	DefaultDomain  string // 工具未傳 domain 時使用的業務域，SEMNEXUS_DEFAULT_DOMAIN
 }
 
 // LoadConfig 從環境變量讀取配置，默認連本機網關。
@@ -32,7 +33,7 @@ func LoadConfig() Config {
 	if base == "" {
 		base = "http://localhost:8000/api/v1"
 	}
-	return Config{BaseURL: base, APIKey: os.Getenv("SEMNEXUS_API_KEY"), DefaultDomain: os.Getenv("SEMNEXUS_DEFAULT_DOMAIN")}
+	return Config{DefaultRelease: os.Getenv("SEMNEXUS_MCP_DEFAULT_RELEASE"), BaseURL: base, APIKey: os.Getenv("SEMNEXUS_API_KEY"), DefaultDomain: os.Getenv("SEMNEXUS_DEFAULT_DOMAIN")}
 }
 
 // APIError 是 REST 返回的錯誤。Status 為 0 表示無法連接。
@@ -215,6 +216,24 @@ func releaseQuery(release *string) url.Values {
 // ExplainMetric 取得指標的完整依賴口徑與物理綁定。
 func (c *Client) ExplainMetric(ctx context.Context, id int64, release *string) (any, error) {
 	return c.do(ctx, http.MethodGet, "/metrics/"+strconv.FormatInt(id, 10)+"/explain", releaseQuery(release), nil)
+}
+
+// ExplainRule 展開分類門檻、預設參數及解釋模板。
+func (c *Client) ExplainRule(ctx context.Context, id int64, release *string, params map[string]any) (any, error) {
+	q := releaseQuery(release)
+	if len(params) > 0 {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+		q.Set("parameters", string(raw))
+	}
+	return c.do(ctx, http.MethodGet, "/rules/"+strconv.FormatInt(id, 10)+"/explain", q, nil)
+}
+
+// SemanticModel 讀取角色路徑與允許的指標維度矩陣。
+func (c *Client) SemanticModel(ctx context.Context, id int64, release *string) (any, error) {
+	return c.do(ctx, http.MethodGet, "/models/"+strconv.FormatInt(id, 10), releaseQuery(release), nil)
 }
 
 // EntityModel 取得已發布實體的屬性、關係、指標與規則。

@@ -15,6 +15,7 @@ import (
 
 // TermOut 術語（字段與 Python TermOut 一致）。
 type TermOut struct {
+	Governance
 	ID         int64          `json:"id"`
 	Domain     string         `json:"domain"`
 	Subject    *string        `json:"subject"`
@@ -43,46 +44,58 @@ type TermPage struct {
 
 // AliasBindingOut 別名綁定。
 type AliasBindingOut struct {
-	ID           int64   `json:"id,omitempty"`
-	TermID       int64   `json:"term_id"`
-	Text         string  `json:"text"`
-	AliasType    string  `json:"alias_type"`
-	ScopeDomain  *string `json:"scope_domain"`
-	ScopeSubject *string `json:"scope_subject"`
-	Weight       float64 `json:"weight"`
-	Source       string  `json:"source,omitempty"`
-	Status       string  `json:"status"`
+	Locale        string  `json:"locale"`
+	Ambiguous     bool    `json:"ambiguous"`
+	Clarification *string `json:"clarification"`
+	ID            int64   `json:"id,omitempty"`
+	TermID        int64   `json:"term_id"`
+	Text          string  `json:"text"`
+	AliasType     string  `json:"alias_type"`
+	ScopeDomain   *string `json:"scope_domain"`
+	ScopeSubject  *string `json:"scope_subject"`
+	Weight        float64 `json:"weight"`
+	Source        string  `json:"source,omitempty"`
+	Status        string  `json:"status"`
 }
 
 // ---------------- 輸入結構 ----------------
 
 // AliasIn 新增別名。
 type AliasIn struct {
-	Text         string   `json:"text"`
-	AliasType    string   `json:"alias_type"`
-	ScopeDomain  *string  `json:"scope_domain"`
-	ScopeSubject *string  `json:"scope_subject"`
-	Weight       *float64 `json:"weight"`
+	Locale        string   `json:"locale"`
+	Ambiguous     bool     `json:"ambiguous"`
+	Clarification *string  `json:"clarification"`
+	Text          string   `json:"text"`
+	AliasType     string   `json:"alias_type"`
+	ScopeDomain   *string  `json:"scope_domain"`
+	ScopeSubject  *string  `json:"scope_subject"`
+	Weight        *float64 `json:"weight"`
 }
 
 // TermCreate 新建術語（創建後為草稿）。
 type TermCreate struct {
-	Domain     string         `json:"domain"`
-	Subject    *string        `json:"subject"`
-	Code       string         `json:"code"`
-	Name       string         `json:"name"`
-	NameEn     *string        `json:"name_en"`
-	TermType   string         `json:"term_type"`
-	Definition *string        `json:"definition"`
-	Formula    *string        `json:"formula"`
-	Owner      *string        `json:"owner"`
-	Extra      map[string]any `json:"extra"`
-	Aliases    []AliasIn      `json:"aliases"`
-	Spec       map[string]any `json:"spec,omitempty"` // 結構化定義（元模型），可省略
+	Governance
+	GovernanceKeys []string       `json:"-"`
+	Domain         string         `json:"domain"`
+	Subject        *string        `json:"subject"`
+	Code           string         `json:"code"`
+	Name           string         `json:"name"`
+	NameEn         *string        `json:"name_en"`
+	TermType       string         `json:"term_type"`
+	Definition     *string        `json:"definition"`
+	Formula        *string        `json:"formula"`
+	Owner          *string        `json:"owner"`
+	Extra          map[string]any `json:"extra"`
+	Aliases        []AliasIn      `json:"aliases"`
+	Spec           map[string]any `json:"spec,omitempty"` // 結構化定義（元模型），可省略
 }
 
 // TermPatch 術語局部更新；Set* 表示字段出現在請求中。Subject 為空表示清除主題域。
 type TermPatch struct {
+	Aliases   []AliasIn       `json:"aliases,omitempty"`
+	Relations *[]entityRelRow `json:"relations,omitempty"`
+	Governance
+	GovernanceKeys                                                                             []string
 	Subject, Name, NameEn, TermType, Definition, Formula, Owner                                *string
 	Extra                                                                                      map[string]any
 	SetSubject, SetName, SetNameEn, SetTermType, SetDefinition, SetFormula, SetOwner, SetExtra bool
@@ -99,14 +112,14 @@ type TermQuery struct {
 // ---------------- 術語 ----------------
 
 const termSelect = `SELECT t.id, d.code, s.path, t.code, t.name, t.name_en, t.term_type, t.definition,
-	t.formula, t.owner, t.status, t.version, t.replaced_by, t.extra, t.domain_id, t.subject_id
+	t.formula, t.owner, t.status, t.version, t.replaced_by, t.extra, t.domain_id, t.subject_id,t.steward,t.tags,t.scope,to_char(t.valid_from,'YYYY-MM-DD'),to_char(t.valid_to,'YYYY-MM-DD'),t.external_iri
 	FROM term t JOIN business_domain d ON d.id = t.domain_id LEFT JOIN subject_area s ON s.id = t.subject_id`
 
 // scanTerm 讀取一行術語。
 func scanTerm(row pgx.Row) (*TermOut, error) {
 	t := &TermOut{}
 	err := row.Scan(&t.ID, &t.Domain, &t.Subject, &t.Code, &t.Name, &t.NameEn, &t.TermType, &t.Definition,
-		&t.Formula, &t.Owner, &t.Status, &t.Version, &t.ReplacedBy, &t.Extra, &t.domainID, &t.subjectID)
+		&t.Formula, &t.Owner, &t.Status, &t.Version, &t.ReplacedBy, &t.Extra, &t.domainID, &t.subjectID, &t.Steward, &t.Tags, &t.Scope, &t.ValidFrom, &t.ValidTo, &t.ExternalIRI)
 	if t.Extra == nil {
 		t.Extra = map[string]any{}
 	}
@@ -209,16 +222,19 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 		}
 		subjectID = &sub.ID
 	}
+	if err := in.Governance.validate(); err != nil {
+		return nil, err
+	}
 	if in.Extra == nil {
 		in.Extra = map[string]any{}
 	}
 	var id int64
 	if err := tx.QueryRow(ctx,
 		`INSERT INTO term (domain_id, subject_id, code, name, name_en, term_type, definition, formula, owner,
-		                   extra, status, created_by, updated_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11, $11) RETURNING id`,
+		                   extra, status, created_by, updated_by,steward,tags,scope,valid_from,valid_to,external_iri)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11, $11,$12,$13,$14,$15::text::date,$16::text::date,$17) RETURNING id`,
 		d.ID, subjectID, in.Code, in.Name, in.NameEn, in.TermType, in.Definition, in.Formula, in.Owner,
-		in.Extra, actor.Name).Scan(&id); err != nil {
+		in.Extra, actor.Name, in.Steward, in.Tags, in.Scope, in.ValidFrom, in.ValidTo, in.ExternalIRI).Scan(&id); err != nil {
 		return nil, err
 	}
 	t, err := s.GetTerm(ctx, tx, id)
@@ -244,6 +260,21 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 // UpdateTerm 局部更新術語：草稿 / 審核中的術語直接修改；已發布的術語修改存為待審修訂，
 // 審批後才生效並升版本（當前發布版在此期間繼續對外）；已廢棄不可改。note 是修訂說明，只用於已發布術語。
 func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch, note *string) (*TermOut, error) {
+	// 優先取得批次鎖以便在本次編輯內撤銷失效審核。若另一審批已持鎖，它會在成員鎖上重查摘要。
+	var group string
+	err := tx.QueryRow(ctx, `SELECT g.code FROM change_set g JOIN change_set_item i ON i.change_set_id=g.id WHERE i.term_id=$1 AND i.pending AND g.state='in_review' FOR UPDATE OF g SKIP LOCKED`, id).Scan(&group)
+	if err != nil && !store.IsNoRows(err) {
+		return nil, err
+	}
+	out, err := s.updateTermContent(ctx, tx, actor, id, p, note)
+	if err == nil && group != "" {
+		_, err = s.ChangeAction(ctx, tx, actor, group, "inspect", nil)
+	}
+	return out, err
+}
+
+// updateTermContent 在術語鎖內套用草稿或建立待審修訂，沿用版本與搜尋索引流程。
+func (s *Service) updateTermContent(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch, note *string) (*TermOut, error) {
 	t, err := lockTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -268,6 +299,13 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 
 // applyPatch 把局部修改寫入術語行與結構化定義（不改狀態與版本）；t 會被就地修改。
 func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Principal, t *TermOut, p TermPatch) error {
+	if err := s.applyImportAliases(ctx, tx, actor, t, p.Aliases); err != nil {
+		return err
+	}
+	t.Governance.apply(p.Governance, p.GovernanceKeys)
+	if err := t.Governance.validate(); err != nil {
+		return err
+	}
 	if p.SetSubject {
 		t.subjectID = nil
 		if p.Subject != nil && *p.Subject != "" {
@@ -312,10 +350,15 @@ func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE term SET subject_id = $2, name = $3, name_en = $4, term_type = $5, definition = $6, formula = $7,
-		        owner = $8, extra = $9, updated_by = $10, updated_at = now() WHERE id = $1`,
+		        owner = $8, extra = $9, updated_by = $10, updated_at = now(),steward=$11,tags=$12,scope=$13,valid_from=$14::text::date,valid_to=$15::text::date,external_iri=$16 WHERE id = $1`,
 		t.ID, t.subjectID, t.Name, t.NameEn, t.TermType, t.Definition, t.Formula, t.Owner, t.Extra,
-		actor.Name); err != nil {
+		actor.Name, t.Steward, t.Tags, t.Scope, t.ValidFrom, t.ValidTo, t.ExternalIRI); err != nil {
 		return err
+	}
+	if p.Relations != nil {
+		if err := applyRelationRows(ctx, tx, t.ID, *p.Relations, actor.Name); err != nil {
+			return err
+		}
 	}
 	if p.SetSpec {
 		return s.saveSpec(ctx, tx, t, p.Spec)
@@ -325,7 +368,11 @@ func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Princi
 
 // Transition 執行生命週期動作。審批時一併發布草稿別名並寫版本快照；廢棄時可指定替代術語。
 // 已發布術語有待審修訂時，submit / reject / approve 作用於修訂（見 reviewRevision）。
-func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, action string, replacedBy *int64) (*TermOut, error) {
+func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, action string, replacedBy *int64, comments ...*string) (*TermOut, error) {
+	var comment *string
+	if len(comments) > 0 {
+		comment = comments[0]
+	}
 	t, err := lockTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -337,8 +384,19 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	if err != nil {
 		return nil, err
 	}
+	var pending bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM change_set_item WHERE term_id=$1 AND pending)", id).Scan(&pending); err != nil {
+		return nil, err
+	}
+	if pending {
+		return nil, domain.Conflict("術語已在變更集中，請整批審查")
+	}
 	if t.Status == "published" && rev != nil && action != "deprecate" {
-		return s.reviewRevision(ctx, tx, actor, t, rev, action)
+		out, err := s.reviewRevision(ctx, tx, actor, t, rev, action)
+		if err == nil {
+			err = s.recordTermReview(ctx, tx, actor, t.ID, action, comment)
+		}
+		return out, err
 	}
 	next, err := domain.NextStatus(t.Status, action)
 	if err != nil {
@@ -386,6 +444,9 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	var auditPayload any
 	if len(payload) > 0 {
 		auditPayload = payload
+	}
+	if err := s.recordTermReview(ctx, tx, actor, t.ID, action, comment); err != nil {
+		return nil, err
 	}
 	if err := audit(ctx, tx, actor, action, "term", &t.ID, auditPayload); err != nil {
 		return nil, err
@@ -444,7 +505,7 @@ func publishDraftAliases(ctx context.Context, tx pgx.Tx, id int64) error {
 
 // ---------------- 別名 ----------------
 
-const bindingSelect = `SELECT b.id, b.term_id, a.text, b.alias_type, sd.code, ss.path, b.weight, b.source, b.status
+const bindingSelect = `SELECT b.id, b.term_id, a.text, b.alias_type, sd.code, ss.path, b.weight, b.source, b.status,b.locale,b.ambiguous,b.clarification
 	FROM alias_binding b JOIN alias a ON a.id = b.alias_id
 	LEFT JOIN business_domain sd ON sd.id = b.scope_domain_id
 	LEFT JOIN subject_area ss ON ss.id = b.scope_subject_id`
@@ -452,7 +513,7 @@ const bindingSelect = `SELECT b.id, b.term_id, a.text, b.alias_type, sd.code, ss
 // scanBinding 讀取一行別名綁定。
 func scanBinding(row pgx.Row) (*AliasBindingOut, error) {
 	b := &AliasBindingOut{}
-	err := row.Scan(&b.ID, &b.TermID, &b.Text, &b.AliasType, &b.ScopeDomain, &b.ScopeSubject, &b.Weight, &b.Source, &b.Status)
+	err := row.Scan(&b.ID, &b.TermID, &b.Text, &b.AliasType, &b.ScopeDomain, &b.ScopeSubject, &b.Weight, &b.Source, &b.Status, &b.Locale, &b.Ambiguous, &b.Clarification)
 	return b, err
 }
 
@@ -528,14 +589,17 @@ func (s *Service) AddAlias(ctx context.Context, tx pgx.Tx, actor domain.Principa
 	if in.Weight != nil {
 		weight = *in.Weight
 	}
+	if in.Locale == "" {
+		in.Locale = "zh"
+	}
 	if aliasType == "" {
 		aliasType = "slang"
 	}
 	var id int64
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO alias_binding (alias_id, term_id, alias_type, scope_domain_id, scope_subject_id, weight, source, status)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		aliasID, t.ID, aliasType, scopeDomainID, scopeSubjectID, weight, source, status).Scan(&id); err != nil {
+		`INSERT INTO alias_binding (alias_id, term_id, alias_type, scope_domain_id, scope_subject_id, weight, source, status,locale,ambiguous,clarification)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9,$10,$11) RETURNING id`,
+		aliasID, t.ID, aliasType, scopeDomainID, scopeSubjectID, weight, source, status, in.Locale, in.Ambiguous, in.Clarification).Scan(&id); err != nil {
 		return nil, err
 	}
 	if err := enqueueTerm(ctx, tx, t.ID); err != nil {

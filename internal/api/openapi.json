@@ -745,7 +745,9 @@
           "time_expr",
           "concept",
           "attribute",
-          "rule"
+          "rule",
+          "hierarchy",
+          "model"
          ],
          "type": "string"
         },
@@ -4606,6 +4608,14 @@
        ],
        "title": "X-Api-Key"
       }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "requestBody": {
@@ -5859,6 +5869,22 @@
        ],
        "title": "X-Api-Key"
       }
+     },
+     {
+      "name": "strict",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -5880,6 +5906,30 @@
      },
      "403": {
       "description": "沒有操作此資源的權限"
+     },
+     "200": {
+      "description": "相對啟用版本的預覽及下游影響",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "dry_run": {
+           "type": "boolean"
+          },
+          "diff": {
+           "$ref": "#/components/schemas/ModelReleaseDiff"
+          },
+          "affected_terms": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ModelTermRef"
+           }
+          }
+         }
+        }
+       }
+      }
      }
     },
     "requestBody": {
@@ -6275,6 +6325,677 @@
      }
     }
    }
+  },
+  "/api/v1/entity-relations/{id}:verify": {
+   "post": {
+    "summary": "驗證關係基數",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "驗證證據",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Evidence"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/evidence": {
+   "get": {
+    "summary": "讀取證據歷史",
+    "parameters": [
+     {
+      "name": "subject_kind",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "subject_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "驗證證據",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Evidence"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/field-bindings/{id}:verify": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "抽樣驗證物理綁定",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "抽樣驗證物理綁定",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Evidence"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{ref}/value-mappings:verify": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "驗證取值覆蓋率",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "suggest",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "驗證取值覆蓋率",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Evidence"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/hierarchies/{ref}:verify": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "驗證子父層級基數",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "驗證子父層級基數",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Evidence"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/metrics/{ref}/baselines": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "登記人工指標基準",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "登記人工指標基準",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Evidence"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "scope": {
+          "type": "object"
+         },
+         "expected": {
+          "type": "number"
+         },
+         "tolerance": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/rules/{ref}/explain": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "展開規則與參數",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "parameters",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "展開規則與參數",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/models/{ref}": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "查詢角色與分析契約",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "release",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "metric",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "role",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dimension",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "查詢角色與分析契約",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SemanticModelView"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/change-sets": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "建立或增補開放變更集",
+    "parameters": [],
+    "responses": {
+     "201": {
+      "description": "建立或增補開放變更集",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string"
+         },
+         "summary": {
+          "type": "string"
+         },
+         "items": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/ChangeItem"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/change-sets/{code}": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "讀取變更集及摘要狀態",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "讀取變更集及摘要狀態",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/terms/{ref}/reviews": {
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "讀取審核歷史",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "讀取審核歷史",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ReviewRecord"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/change-sets/{code}:submit": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "變更集 submit",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "變更集 submit",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "comment": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/change-sets/{code}:approve": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "變更集 approve",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "變更集 approve",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "comment": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/change-sets/{code}:reject": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "變更集 reject",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "變更集 reject",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "comment": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/change-sets/{code}:withdraw": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "變更集 withdraw",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "變更集 withdraw",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeSet"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "comment": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/domains/{code}/releases/{tag}:activate": {
+   "post": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "啟用發布或回復舊版",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "啟用發布或回復舊版",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelReleaseDetail"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "comment": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -6330,6 +7051,21 @@
      "status": {
       "type": "string",
       "title": "Status"
+     },
+     "locale": {
+      "type": "string",
+      "default": "zh",
+      "maxLength": 16
+     },
+     "ambiguous": {
+      "type": "boolean",
+      "default": false
+     },
+     "clarification": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -6399,6 +7135,21 @@
       "minimum": 0.0,
       "title": "Weight",
       "default": 1.0
+     },
+     "locale": {
+      "type": "string",
+      "default": "zh",
+      "maxLength": 16
+     },
+     "ambiguous": {
+      "type": "boolean",
+      "default": false
+     },
+     "clarification": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -6651,6 +7402,15 @@
       },
       "type": "array",
       "title": "Broken Bindings"
+     },
+     "stale_bindings": {
+      "type": "integer"
+     },
+     "affected_terms": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelTermRef"
+      }
      }
     },
     "type": "object",
@@ -6926,7 +7686,8 @@
       "enum": [
        "table",
        "view",
-       "api"
+       "api",
+       "query"
       ],
       "title": "Kind",
       "default": "table"
@@ -6981,6 +7742,9 @@
       "type": "array",
       "title": "Fields",
       "default": []
+     },
+     "grain": {
+      "type": "string"
      }
     },
     "type": "object",
@@ -7067,6 +7831,12 @@
       },
       "type": "array",
       "title": "Fields"
+     },
+     "grain": {
+      "type": "string"
+     },
+     "schema_hash": {
+      "type": "string"
      }
     },
     "type": "object",
@@ -7400,6 +8170,9 @@
       "type": "boolean",
       "title": "Is Primary",
       "default": false
+     },
+     "priority": {
+      "type": "integer"
      }
     },
     "type": "object",
@@ -7514,6 +8287,25 @@
      "is_primary": {
       "type": "boolean",
       "title": "Is Primary"
+     },
+     "verification_state": {
+      "type": "string",
+      "enum": [
+       "unverified",
+       "field_mapped",
+       "data_verified",
+       "stale",
+       "rejected"
+      ]
+     },
+     "verified_at": {
+      "type": "string"
+     },
+     "evidence_id": {
+      "type": "integer"
+     },
+     "priority": {
+      "type": "integer"
      }
     },
     "type": "object",
@@ -8039,6 +8831,15 @@
         "type": "null"
        }
       ]
+     },
+     "need_confirm": {
+      "type": "boolean"
+     },
+     "clarification": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -8244,7 +9045,9 @@
           "time_expr",
           "concept",
           "attribute",
-          "rule"
+          "rule",
+          "hierarchy",
+          "model"
          ]
         },
         "type": "array"
@@ -8911,6 +9714,12 @@
      "spec": {
       "type": "object",
       "description": "元模型摘要。指標的 dimensions 為有效分組維度。"
+     },
+     "validity": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -8981,7 +9790,9 @@
        "time_expr",
        "concept",
        "attribute",
-       "rule"
+       "rule",
+       "hierarchy",
+       "model"
       ],
       "title": "Term Type"
      },
@@ -9037,7 +9848,73 @@
        "object",
        "null"
       ],
-      "description": "依術語類型選取的結構化定義。"
+      "description": "依 term_type 選用 ConceptSpec、EntitySpec、AttributeSpec、MetricSpec、RuleSpec、HierarchySpec 或 AnalysisModel。"
+     },
+     "steward": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "scope": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "properties": {
+       "applicable": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "excluded": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "valid_from": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "valid_to": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "external_iri": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -9099,7 +9976,9 @@
        "time_expr",
        "concept",
        "attribute",
-       "rule"
+       "rule",
+       "hierarchy",
+       "model"
       ],
       "title": "Term Type"
      },
@@ -9171,10 +10050,76 @@
        "object",
        "null"
       ],
-      "description": "依術語類型選取的結構化定義。"
+      "description": "依 term_type 選用 ConceptSpec、EntitySpec、AttributeSpec、MetricSpec、RuleSpec、HierarchySpec 或 AnalysisModel。"
      },
      "revision": {
       "$ref": "#/components/schemas/RevisionBrief"
+     },
+     "steward": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "scope": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "properties": {
+       "applicable": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "excluded": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "valid_from": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "valid_to": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "external_iri": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "type": "object",
@@ -9266,7 +10211,9 @@
          "time_expr",
          "concept",
          "attribute",
-         "rule"
+         "rule",
+         "hierarchy",
+         "model"
         ]
        },
        {
@@ -9325,9 +10272,75 @@
        "object",
        "null"
       ],
-      "description": "依術語類型選取的結構化定義。"
+      "description": "依 term_type 選用 ConceptSpec、EntitySpec、AttributeSpec、MetricSpec、RuleSpec、HierarchySpec 或 AnalysisModel。"
      },
      "change_note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "steward": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "scope": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "properties": {
+       "applicable": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "excluded": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "valid_from": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "valid_to": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "external_iri": {
       "type": [
        "string",
        "null"
@@ -9548,6 +10561,22 @@
        }
       ],
       "title": "Display"
+     },
+     "verification_state": {
+      "type": "string",
+      "enum": [
+       "unverified",
+       "field_mapped",
+       "data_verified",
+       "stale",
+       "rejected"
+      ]
+     },
+     "verified_at": {
+      "type": "string"
+     },
+     "evidence_id": {
+      "type": "integer"
      }
     },
     "type": "object",
@@ -9584,6 +10613,13 @@
      },
      "status": {
       "type": "string"
+     },
+     "via": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+       "type": "string"
+      }
      }
     },
     "required": [
@@ -9721,7 +10757,13 @@
     "type": "object",
     "properties": {
      "version": {
-      "const": 1
+      "type": "integer",
+      "enum": [
+       1,
+       2
+      ],
+      "default": 1,
+      "description": "v1 保留原清單中缺少時間錨點或除零策略的草稿，並回傳 warnings。v2 在匯入時要求完整策略。"
      },
      "domain": {
       "type": "string"
@@ -9807,6 +10849,11 @@
        "required": [
         "code",
         "name"
+       ],
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/RuleSpec"
+        }
        ]
       }
      },
@@ -9828,6 +10875,11 @@
        "required": [
         "code",
         "name"
+       ],
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/MetricSpec"
+        }
        ]
       }
      },
@@ -9862,6 +10914,37 @@
         "cardinality",
         "join_keys"
        ]
+      }
+     },
+     "concepts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "概念基本資料、治理欄位、別名與展平的 ConceptSpec。"
+      }
+     },
+     "dim_values": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "term_relations": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "models": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AnalysisModel"
+      }
+     },
+     "hierarchies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/HierarchySpec"
       }
      }
     },
@@ -9913,6 +10996,23 @@
           "update",
           "unchanged"
          ]
+        }
+       }
+      }
+     },
+     "change_set": {
+      "$ref": "#/components/schemas/ChangeSet"
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
         }
        }
       }
@@ -10034,6 +11134,13 @@
        "string",
        "null"
       ]
+     },
+     "content_hash": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
      }
     },
     "required": [
@@ -10103,6 +11210,16 @@
      },
      "item_count": {
       "type": "integer"
+     },
+     "content_hash": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "current": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -10279,6 +11396,51 @@
        "string",
        "null"
       ]
+     },
+     "from_role": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "to_role": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "label": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "inverse_label": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "verification_state": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "verified_at": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "optional": {
+      "type": "boolean"
+     },
+     "evidence_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
      }
     },
     "required": [
@@ -10289,6 +11451,1053 @@
      "cardinality",
      "join_keys"
     ]
+   },
+   "ConceptSpec": {
+    "type": "object",
+    "properties": {
+     "concept_kind": {
+      "enum": [
+       "object",
+       "event",
+       "state",
+       "classification",
+       "quantitative",
+       "process",
+       "abstract",
+       null
+      ]
+     },
+     "inclusion": {
+      "oneOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "exclusion": {
+      "oneOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "positive_examples": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "negative_examples": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "definition_source": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "EntitySpec": {
+    "type": "object",
+    "properties": {
+     "event_time_attr": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "snapshot_time_attr": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "valid_from_attr": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "valid_to_attr": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "display_attr": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "temporal_mode": {
+      "enum": [
+       "static",
+       "event",
+       "effective_dated",
+       "snapshot"
+      ]
+     },
+     "entity_kind": {
+      "enum": [
+       "master",
+       "transaction",
+       "event",
+       "reference",
+       "snapshot",
+       "association",
+       "virtual"
+      ]
+     },
+     "abstract": {
+      "type": "boolean"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "alternate_keys": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "key_name",
+        "attrs"
+       ],
+       "properties": {
+        "key_name": {
+         "type": "string"
+        },
+        "attrs": {
+         "type": "array",
+         "items": {
+          "oneOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "string"
+           },
+           {
+            "$ref": "#/components/schemas/ModelTermRef"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "AttributeSpec": {
+    "type": "object",
+    "properties": {
+     "semantic_role": {
+      "type": "string"
+     },
+     "display_format": {
+      "type": "string"
+     },
+     "expression": {
+      "type": "string"
+     },
+     "nullable": {
+      "type": "boolean"
+     },
+     "multi_valued": {
+      "type": "boolean"
+     },
+     "precision": {
+      "type": "integer"
+     },
+     "scale": {
+      "type": "integer"
+     },
+     "sensitivity": {
+      "enum": [
+       "public",
+       "internal",
+       "confidential",
+       "restricted"
+      ]
+     },
+     "capabilities": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "enum": [
+        "filter",
+        "group",
+        "sort"
+       ]
+      }
+     },
+     "value_domain": {
+      "type": "object",
+      "required": [
+       "kind"
+      ],
+      "properties": {
+       "kind": {
+        "enum": [
+         "free",
+         "enumeration",
+         "range",
+         "pattern"
+        ]
+       },
+       "min": {},
+       "max": {},
+       "pattern": {
+        "type": "string"
+       },
+       "unknown_value": {}
+      }
+     }
+    }
+   },
+   "Evidence": {
+    "type": "object",
+    "required": [
+     "id",
+     "evidence_type",
+     "subject_kind",
+     "subject_id",
+     "state",
+     "scope",
+     "result",
+     "content_hash"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "evidence_type": {
+      "type": "string"
+     },
+     "subject_kind": {
+      "type": "string"
+     },
+     "subject_id": {
+      "type": "integer"
+     },
+     "state": {
+      "type": "string"
+     },
+     "scope": {
+      "type": "object"
+     },
+     "result": {
+      "type": "object"
+     },
+     "content_hash": {
+      "type": "string"
+     }
+    }
+   },
+   "FormulaNode": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     },
+     "args": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FormulaNode"
+      }
+     }
+    }
+   },
+   "HierarchySpec": {
+    "type": "object",
+    "properties": {
+     "strict": {
+      "type": "boolean"
+     },
+     "levels": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "attr": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/ModelTermRef"
+          }
+         ]
+        },
+        "label_attr": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/ModelTermRef"
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "MetricSpec": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "atomic",
+       "derived",
+       "composite",
+       "comparison"
+      ]
+     },
+     "measure": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "aggregation": {
+      "type": "string",
+      "enum": [
+       "sum",
+       "count",
+       "count_distinct",
+       "avg",
+       "min",
+       "max",
+       "first",
+       "last"
+      ]
+     },
+     "base": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "base_metric": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "modifiers": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       ]
+      }
+     },
+     "time_period": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "time_attr": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "effective_time_attr": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "formula": {
+      "type": "string"
+     },
+     "formula_ast": {
+      "$ref": "#/components/schemas/FormulaNode"
+     },
+     "dimensions": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/ModelTermRef"
+          }
+         ]
+        },
+        {
+         "type": "object",
+         "properties": {
+          "attr": {
+           "anyOf": [
+            {
+             "type": "integer"
+            },
+            {
+             "type": "string"
+            },
+            {
+             "$ref": "#/components/schemas/ModelTermRef"
+            }
+           ]
+          },
+          "via": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "additivity": {
+      "type": "string",
+      "enum": [
+       "additive",
+       "non_additive",
+       "semi_additive"
+      ]
+     },
+     "non_additive_dimensions": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       ]
+      }
+     },
+     "null_policy": {
+      "type": "string",
+      "enum": [
+       "ignore",
+       "as_zero"
+      ]
+     },
+     "zero_division": {
+      "type": "string",
+      "enum": [
+       "null",
+       "zero",
+       "error"
+      ]
+     },
+     "ratio": {
+      "type": "boolean"
+     },
+     "comparison": {
+      "type": "object",
+      "properties": {
+       "offset": {
+        "type": "string",
+        "enum": [
+         "yoy",
+         "mom",
+         "wow",
+         "dod",
+         "custom"
+        ]
+       },
+       "n": {
+        "type": "integer"
+       },
+       "output": {
+        "type": "string",
+        "enum": [
+         "value",
+         "diff",
+         "ratio"
+        ]
+       }
+      }
+     },
+     "format_inferred": {
+      "type": "boolean",
+      "description": "比率採用預設百分比格式，原樣回寫時保留格式推導。"
+     }
+    }
+   },
+   "RuleSpec": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "filter",
+       "constraint",
+       "classification"
+      ]
+     },
+     "entity": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "condition": {
+      "type": "object"
+     },
+     "severity": {
+      "type": "string",
+      "enum": [
+       "warning",
+       "error"
+      ]
+     },
+     "execution_mode": {
+      "type": "string",
+      "enum": [
+       "compile_to_filter",
+       "documentation_only",
+       "quality_check"
+      ]
+     },
+     "parameters": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "data_type": {
+         "type": "string"
+        },
+        "default": {},
+        "required": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "target_attr": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "explanation": {
+      "type": "string"
+     },
+     "decision": {
+      "type": "object",
+      "properties": {
+       "hit_policy": {
+        "type": "string",
+        "enum": [
+         "first",
+         "unique"
+        ]
+       },
+       "input": {
+        "type": "object",
+        "properties": {
+         "attr": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "string"
+           },
+           {
+            "$ref": "#/components/schemas/ModelTermRef"
+           }
+          ]
+         },
+         "metric": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "string"
+           },
+           {
+            "$ref": "#/components/schemas/ModelTermRef"
+           }
+          ]
+         }
+        }
+       },
+       "rows": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "when": {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string"
+            },
+            "values": {
+             "type": "array",
+             "items": {}
+            }
+           }
+          },
+          "output": {
+           "anyOf": [
+            {
+             "type": "integer"
+            },
+            {
+             "type": "string"
+            },
+            {
+             "$ref": "#/components/schemas/ModelTermRef"
+            }
+           ]
+          }
+         }
+        }
+       },
+       "default_output": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "string"
+         },
+         {
+          "$ref": "#/components/schemas/ModelTermRef"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "AnalysisRole": {
+    "type": "object",
+    "properties": {
+     "role_code": {
+      "type": "string"
+     },
+     "role_kind": {
+      "type": "string",
+      "enum": [
+       "fact",
+       "dimension",
+       "time",
+       "bridge"
+      ]
+     },
+     "entity": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "via": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "dedup_keys": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       ]
+      }
+     }
+    }
+   },
+   "AnalysisDimension": {
+    "type": "object",
+    "properties": {
+     "role_code": {
+      "type": "string"
+     },
+     "attr": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "operations": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "filter",
+        "group",
+        "sort"
+       ]
+      }
+     },
+     "metrics": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       ]
+      }
+     }
+    }
+   },
+   "AnalysisModel": {
+    "type": "object",
+    "properties": {
+     "model_kind": {
+      "type": "string",
+      "enum": [
+       "entity",
+       "analytical"
+      ]
+     },
+     "fact_entity": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "roles": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AnalysisRole"
+      }
+     },
+     "metrics": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       ]
+      }
+     },
+     "dimensions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AnalysisDimension"
+      }
+     }
+    }
+   },
+   "SemanticModelView": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "$ref": "#/components/schemas/ModelTermRef"
+     },
+     "model_kind": {
+      "type": "string"
+     },
+     "fact_entity": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "roles": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AnalysisRole"
+      }
+     },
+     "metrics": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/ModelTermRef"
+        }
+       ]
+      }
+     },
+     "matrix": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AnalysisDimension"
+      }
+     },
+     "release": {
+      "type": "string"
+     }
+    }
+   },
+   "ChangeItem": {
+    "type": "object",
+    "properties": {
+     "term_id": {
+      "type": "integer"
+     },
+     "change_kind": {
+      "type": "string",
+      "enum": [
+       "create",
+       "update",
+       "deprecate"
+      ]
+     },
+     "expected_hash": {
+      "type": "string"
+     }
+    }
+   },
+   "ChangeSet": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "code": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "open",
+       "in_review",
+       "approved",
+       "rejected",
+       "withdrawn"
+      ]
+     },
+     "manifest_hash": {
+      "type": "string"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ChangeItem"
+      }
+     }
+    }
+   },
+   "ReviewRecord": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "action": {
+      "type": "string"
+     },
+     "comment": {
+      "type": "string"
+     },
+     "content_hash": {
+      "type": "string"
+     },
+     "reviewer": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string"
+     }
+    }
    }
   }
  }

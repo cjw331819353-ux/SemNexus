@@ -112,6 +112,22 @@ func (s *Server) listEntityRelations(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, out, err)
 }
 
+// readRelationRoles 保留可清除的標籤與明確給定的 optional，供 REST 與清單共用。
+func readRelationRoles(b *body, in *app.EntityRelationIn) {
+	in.FromRole = b.str("from_role", false, true, 0, 64)
+	in.ToRole = b.str("to_role", false, true, 0, 64)
+	in.Label = b.str("label", false, true, 0, 128)
+	in.InverseLabel = b.str("inverse_label", false, true, 0, 128)
+	if b.has("optional") {
+		in.Optional = b.boolean("optional", true)
+	}
+	for _, k := range []string{"from_role", "to_role", "label", "inverse_label", "optional"} {
+		if b.has(k) {
+			in.RoleKeys = append(in.RoleKeys, k)
+		}
+	}
+}
+
 // createEntityRelation POST /entity-relations（writer）
 func (s *Server) createEntityRelation(w http.ResponseWriter, r *http.Request) {
 	p, ok := requireRole(w, r, "writer")
@@ -132,6 +148,11 @@ func (s *Server) createEntityRelation(w http.ResponseWriter, r *http.Request) {
 		JoinKeys:    readJoinKeys(b, true),
 		Description: b.str("description", false, true, 0, 0),
 	}
+	if err := b.err(); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	readRelationRoles(b, &in)
 	if err := b.err(); err != nil {
 		writeError(w, r, err)
 		return
@@ -170,6 +191,7 @@ func (s *Server) updateEntityRelation(w http.ResponseWriter, r *http.Request) {
 		SetDescription: b.has("description"),
 		Description:    b.str("description", false, true, 0, 0),
 	}
+	readRelationRoles(b, &in)
 	if in.SetJoinKeys {
 		in.JoinKeys = readJoinKeys(b, true)
 	}
@@ -340,8 +362,33 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := chi.URLParam(r, "code")
+	dry, e := queryBool(r, "dry_run")
+	if e != nil {
+		writeError(w, r, e)
+		return
+	}
+	if dry {
+		strict, e := queryBool(r, "strict")
+		if e != nil {
+			writeError(w, r, e)
+			return
+		}
+		out, e := tx(s, r, func(t pgx.Tx) (map[string]any, error) {
+			return s.svc.PreviewRelease(r.Context(), t, p, code, *tag, notes, strict)
+		})
+		respond(w, r, 200, out, e)
+		return
+	}
 	out, err := tx(s, r, func(t pgx.Tx) (*app.ReleaseDetailOut, error) {
-		return s.svc.CreateRelease(r.Context(), t, p, code, *tag, notes)
+		strict, e := queryBool(r, "strict")
+		if e != nil {
+			return nil, e
+		}
+		v, e := s.svc.CreateRelease(r.Context(), t, p, code, *tag, notes)
+		if e == nil && strict {
+			e = s.svc.CheckStrictRelease(r.Context(), t, v)
+		}
+		return v, e
 	})
 	respond(w, r, http.StatusCreated, out, err)
 }
@@ -356,7 +403,7 @@ func (s *Server) getRelease(w http.ResponseWriter, r *http.Request) {
 // releaseAction POST /domains/{code}/releases/{tag}:retire（reviewer）
 func (s *Server) releaseAction(w http.ResponseWriter, r *http.Request) {
 	tag, action, _ := strings.Cut(chi.URLParam(r, "tag"), ":")
-	if action != "retire" {
+	if action != "retire" && action != "activate" {
 		writeProblem(w, r, http.StatusNotFound, "Not Found", "接口不存在")
 		return
 	}
@@ -366,6 +413,17 @@ func (s *Server) releaseAction(w http.ResponseWriter, r *http.Request) {
 	}
 	code := chi.URLParam(r, "code")
 	out, err := tx(s, r, func(t pgx.Tx) (*app.ReleaseDetailOut, error) {
+		if action == "activate" {
+			b, e := readBody(r, true)
+			if e != nil {
+				return nil, e
+			}
+			comment := b.str("comment", false, true, 0, 2000)
+			if e = b.err(); e != nil {
+				return nil, e
+			}
+			return s.svc.ActivateRelease(r.Context(), t, p, code, tag, comment)
+		}
 		return s.svc.RetireRelease(r.Context(), t, p, code, tag)
 	})
 	respond(w, r, http.StatusOK, out, err)
@@ -412,6 +470,30 @@ func (s *Server) releaseManifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+code+"@"+tag+`.yaml"`)
 	_, _ = w.Write(body)
+}
+
+// semanticModel 讀取指定發布的角色矩陣，傳入分析四項參數時一併校驗可用組合。
+func (s *Server) semanticModel(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	out, err := tx(s, r, func(t pgx.Tx) (map[string]any, error) {
+		return s.svc.SemanticModel(r.Context(), t, chi.URLParam(r, "ref"), q.Get("release"), q.Get("metric"), q.Get("role"), q.Get("dimension"), q.Get("operation"))
+	})
+	respond(w, r, 200, out, err)
+}
+
+// explainRule 讀取指定發布的決策表，parameters 查詢參數可提供 JSON 格式的覆寫值。
+func (s *Server) explainRule(w http.ResponseWriter, r *http.Request) {
+	var params map[string]any
+	if raw := r.URL.Query().Get("parameters"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &params); err != nil {
+			writeError(w, r, domain.Invalid("parameters 必須是 JSON 對象"))
+			return
+		}
+	}
+	out, err := tx(s, r, func(t pgx.Tx) (map[string]any, error) {
+		return s.svc.ExplainRule(r.Context(), t, chi.URLParam(r, "ref"), r.URL.Query().Get("release"), params)
+	})
+	respond(w, r, http.StatusOK, out, err)
 }
 
 // explainMetric 展開一個指標及其度量、規則、時間與公式依賴。

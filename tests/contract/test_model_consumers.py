@@ -307,6 +307,9 @@ def test_release_preserves_entity_joins(api, ids):
     approve("receipt.id")
     joined = freeze("joined")
     assert api.writer.delete(f"{V1}/entity-relations/{items['invoice_for']}").status_code == 204
+    pending = freeze("pending")
+    assert len(ok(api.reader.get(f"{V1}/entities/{dom}:receipt/model", params={"release": pending}))["relations"]) == 1
+    approve("receipt")
     removed = freeze("removed")
 
     for ref, key_count, join_count in [(partial, 0, 0), (joined, 1, 1), (removed, 1, 0)]:
@@ -328,6 +331,6 @@ def test_release_preserves_entity_joins(api, ids):
     diff = ok(
         api.reader.get(f"{V1}/domains/{dom}/releases/removed/diff", params={"from": "joined"})
     )
-    assert not diff["changed"] and len(diff["relation_changes"]) == 1
+    assert [r["term"]["code"] for r in diff["changed"]] == ["receipt"] and len(diff["relation_changes"]) == 1
     assert diff["relation_changes"][0]["from"]["name"] == "invoice_for"
     assert diff["relation_changes"][0]["to"] is None

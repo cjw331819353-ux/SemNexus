@@ -222,7 +222,7 @@ func (s *Server) createDataset(w http.ResponseWriter, r *http.Request) {
 	}
 	in := app.DatasetCreate{
 		TableName: deref(b.str("table_name", true, false, 1, 256)), SchemaName: b.str("schema_name", false, true, 0, 0),
-		DataSource: b.str("data_source", false, true, 0, 0), Kind: "table", Props: b.object("props", false),
+		DataSource: b.str("data_source", false, true, 0, 0), Kind: "table", Grain: b.str("grain", false, true, 0, 512), Props: b.object("props", false),
 		Source: b.str("source", false, true, 0, 0), Description: b.str("description", false, true, 0, 0),
 		Domain: b.str("domain", false, true, 0, 0),
 	}
@@ -331,6 +331,9 @@ func (s *Server) addFieldBinding(w http.ResponseWriter, r *http.Request) {
 		Dataset: deref(b.str("dataset", true, false, 0, 0)), Field: deref(b.str("field", true, false, 0, 0)),
 		Role: deref(b.enum("role", true, domain.BindingRoles)), Expression: b.str("expression", false, true, 0, 0),
 		Filter: b.str("filter", false, true, 0, 0),
+	}
+	if n := b.integer("priority", false, false); n != nil {
+		in.Priority = int(*n)
 	}
 	if v := b.boolean("is_primary", false); v != nil {
 		in.IsPrimary = *v
@@ -465,6 +468,9 @@ func parseManifest(r *http.Request) ([]app.ManifestBinding, error) {
 			}
 			if ib.isNull("role") {
 				it.Role = nil
+			}
+			if n := ib.integer("priority", false, false); n != nil {
+				it.Priority = int(*n)
 			}
 			if v := ib.boolean("is_primary", false); v != nil {
 				it.IsPrimary = *v

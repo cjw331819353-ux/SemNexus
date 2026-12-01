@@ -91,6 +91,8 @@ type BrokenBinding struct {
 
 // DataSourceHealth 數據源健康狀況。
 type DataSourceHealth struct {
+	StaleBindings   int             `json:"stale_bindings"`
+	AffectedTerms   []*TermRefOut   `json:"affected_terms"`
 	DataSource      string          `json:"data_source"`
 	DatasetsActive  int             `json:"datasets_active"`
 	DatasetsMissing int             `json:"datasets_missing"`
@@ -487,6 +489,7 @@ func (s *Service) applySpecs(ctx context.Context, tx pgx.Tx, src *DataSourceOut,
 		frows.Close()
 	}
 
+	var changes []map[string]any
 	seen := map[string]bool{}
 	changed := map[int64]bool{} // 狀態發生變化的字段，相關術語需重建索引
 	for _, spec := range specs {
@@ -534,6 +537,13 @@ func (s *Service) applySpecs(ctx context.Context, tx pgx.Tx, src *DataSourceOut,
 			}
 		}
 
+		delta, err := recordSchema(ctx, tx, d.id, spec)
+		if err != nil {
+			return nil, err
+		}
+		if delta != nil {
+			changes = append(changes, delta)
+		}
 		seenFields := map[string]bool{}
 		for _, fs := range spec.Fields {
 			seenFields[fs.Name] = true
@@ -550,6 +560,9 @@ func (s *Service) applySpecs(ctx context.Context, tx pgx.Tx, src *DataSourceOut,
 				}
 				counts["fields_added"]++
 				continue
+			}
+			if !eqStr(f.dataType, fs.DataType) || f.required != fs.Required || f.location != fs.Location || !eqStr(f.jsonPath, fs.JSONPath) {
+				changed[f.id] = true
 			}
 			restored := f.syncState == "missing"
 			if restored {
@@ -600,6 +613,11 @@ func (s *Service) applySpecs(ctx context.Context, tx pgx.Tx, src *DataSourceOut,
 		for id := range changed {
 			ids = append(ids, id)
 		}
+		for _, table := range []string{"field_binding", "value_mapping"} {
+			if _, err := tx.Exec(ctx, "UPDATE "+table+" SET verification_state='stale' WHERE field_id=ANY($1)", ids); err != nil {
+				return nil, err
+			}
+		}
 		trows, err := tx.Query(ctx, `SELECT term_id FROM field_binding WHERE field_id = ANY($1)
 			UNION SELECT term_id FROM value_mapping WHERE field_id = ANY($1)`, ids)
 		if err != nil {
@@ -619,7 +637,7 @@ func (s *Service) applySpecs(ctx context.Context, tx pgx.Tx, src *DataSourceOut,
 	if err != nil {
 		return nil, err
 	}
-	stats := map[string]any{"datasets_total": len(specs), "broken_bindings": broken}
+	stats := map[string]any{"datasets_total": len(specs), "broken_bindings": broken, "schema_changes": changes}
 	for _, k := range []string{"datasets_added", "datasets_updated", "datasets_missing", "datasets_restored",
 		"fields_added", "fields_updated", "fields_missing", "fields_restored"} {
 		stats[k] = counts[k]
@@ -671,6 +689,10 @@ func (s *Service) SourceHealth(ctx context.Context, tx pgx.Tx, code string) (*Da
 		(SELECT count(*) FROM dataset_field f JOIN dataset d ON d.id = f.dataset_id
 		  WHERE d.data_source_id = $1 AND f.sync_state = 'missing')
 		FROM dataset WHERE data_source_id = $1`, src.ID).Scan(&h.DatasetsActive, &h.DatasetsMissing, &h.FieldsMissing); err != nil {
+		return nil, err
+	}
+	h.StaleBindings, h.AffectedTerms, err = sourceDrift(ctx, tx, src.ID)
+	if err != nil {
 		return nil, err
 	}
 	h.BrokenBindings, err = brokenBindings(ctx, tx, src.ID)

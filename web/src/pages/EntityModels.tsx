@@ -1,5 +1,19 @@
 import { PlusOutlined, RightOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag } from "antd";
+import {
+  Alert,
+  App,
+  Button,
+  Switch,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+} from "antd";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -24,6 +38,7 @@ const CARDINALITY: Record<string, string> = {
   many_to_many: "多對多",
 };
 type RelationInput = {
+  from_role?: string; to_role?: string; label?: string; inverse_label?: string; optional?: boolean;
   from: number;
   to: number;
   name: string;
@@ -98,7 +113,7 @@ function RelationEditor({
                 to: relation.to.id,
                 join_keys: relation.join_keys.map((k) => ({ from: k.from.id, to: k.to.id })),
               }
-            : { from, cardinality: "many_to_one", join_keys: [{}] }
+            : { from, optional:true, cardinality: "many_to_one", join_keys: [{}] }
         }
       >
         <div className="model-fields">
@@ -121,6 +136,11 @@ function RelationEditor({
           <Form.Item label="關係名稱" name="name" rules={[{ required: true }]}>
             <Input />
           </Form.Item>
+          <Form.Item label="起點角色" name="from_role"><Input /></Form.Item>
+          <Form.Item label="終點角色" name="to_role"><Input /></Form.Item>
+          <Form.Item label="正向名稱" name="label"><Input /></Form.Item>
+          <Form.Item label="反向名稱" name="inverse_label"><Input /></Form.Item>
+          <Form.Item label="允許缺少對應列" name="optional" valuePropName="checked"><Switch /></Form.Item>
           <Form.Item label="關聯基數" name="cardinality" rules={[{ required: true }]}>
             <Select options={Object.entries(CARDINALITY).map(([value, label]) => ({ value, label }))} />
           </Form.Item>
@@ -188,7 +208,10 @@ export default function EntityModels({ writable }: { writable: boolean }) {
     [domain, tag],
   );
   const id = selected ?? list.data?.[0]?.id;
-  const model = useQuery(() => (id ? api.get<EntityModel>(`/entities/${id}/model`, { release }) : null), [id, release]);
+  const model = useQuery(
+    () => (id ? api.get<EntityModel>(`/entities/${id}/model`, { release }) : null),
+    [id, release],
+  );
   const releaseDomain = domain ?? model.data?.entity.domain;
   const releases = useQuery(
     () => (releaseDomain ? api.get<Release[]>(`/domains/${releaseDomain}/releases`) : null),
@@ -206,6 +229,16 @@ export default function EntityModels({ writable }: { writable: boolean }) {
     try {
       await api.del(`/entity-relations/${rel.id}`);
       setError(undefined);
+      model.reload();
+    } catch (e) {
+      setError(e);
+    }
+  }
+  /** 以目前生效的關聯鍵執行驗證，顯示證據編號以便追查。 */
+  async function verify(r: Relation) {
+    try {
+      const e = await api.post<{ id: number; state: string }>(`/entity-relations/${r.id}:verify`);
+      message.info(`驗證 ${e.state}，證據 #${e.id}`);
       model.reload();
     } catch (e) {
       setError(e);
@@ -285,7 +318,9 @@ export default function EntityModels({ writable }: { writable: boolean }) {
               <div className="model-heading">
                 <h2>屬性</h2>
                 {edit && (
-                  <Link to={`/terms?new=attribute&domain=${data.entity.domain}&entity=${refCode(data.entity)}`}>
+                  <Link
+                    to={`/terms?new=attribute&domain=${data.entity.domain}&entity=${refCode(data.entity)}`}
+                  >
                     新增屬性
                   </Link>
                 )}
@@ -317,14 +352,17 @@ export default function EntityModels({ writable }: { writable: boolean }) {
               {data.relations_recorded === false ? (
                 <Alert type="info" message="此歷史發布未記錄實體關係。" />
               ) : (
-                !data.relations.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚無實體關係" />
+                !data.relations.length && (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚無實體關係" />
+                )
               )}
               {data.relations.map((r) => (
                 <div className="relation-row" key={r.id}>
                   <div className="relation-path">
                     <Button onClick={() => selectEntity(r.from)}>{r.from.name}</Button>
                     <div className="relation-edge">
-                      <strong>{r.name}</strong>
+                      <strong>{r.label ?? r.name}</strong>
+                      {r.verification_state && <Tag>{r.verification_state}</Tag>}
                       <span>{CARDINALITY[r.cardinality]}</span>
                     </div>
                     <RightOutlined />
@@ -340,6 +378,9 @@ export default function EntityModels({ writable }: { writable: boolean }) {
                   {r.description && <div>{r.description}</div>}
                   {edit && (
                     <Space>
+                      <Button size="small" onClick={() => verify(r)}>
+                        驗證基數
+                      </Button>
                       <Button size="small" onClick={() => setEditor(r)}>
                         編輯關係
                       </Button>

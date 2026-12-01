@@ -27,7 +27,7 @@ func LexiconSnapshot(ctx context.Context, pool *pgxpool.Pool) (json.RawMessage, 
 			FROM term t JOIN business_domain d ON d.id=t.domain_id LEFT JOIN subject_area s ON s.id=t.subject_id
 			WHERE t.status='published') x),'[]'),
 		'aliases',coalesce((SELECT jsonb_agg(x ORDER BY x.binding_id) FROM (
-			SELECT b.term_id,a.text_norm,b.alias_type,b.scope_domain_id,b.weight,b.id AS binding_id
+			SELECT b.term_id,a.text_norm,b.alias_type,b.scope_domain_id,b.weight,b.id AS binding_id,b.locale,b.ambiguous,b.clarification
 			FROM alias_binding b JOIN alias a ON a.id=b.alias_id JOIN term t ON t.id=b.term_id
 			WHERE b.status='published' AND t.status='published') x),'[]')
 	)`).Scan(&snapshot)

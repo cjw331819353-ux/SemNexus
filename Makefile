@@ -101,7 +101,7 @@ plugin:
 # 本機以 stdio 方式運行 Go MCP（連宿主機網關），調試 Agent 接入用
 mcp-stdio:
 	docker run --rm -i -e SEMNEXUS_BASE_URL=$${SEMNEXUS_BASE_URL:-http://host.docker.internal:8000/api/v1} \
-		-e SEMNEXUS_API_KEY=$${SEMNEXUS_API_KEY:-dev-reader-key} -e SEMNEXUS_DEFAULT_DOMAIN \
+		-e SEMNEXUS_API_KEY=$${SEMNEXUS_API_KEY:-dev-reader-key} -e SEMNEXUS_DEFAULT_DOMAIN -e SEMNEXUS_MCP_DEFAULT_RELEASE \
 		--entrypoint semnexus-mcp semnexus-core:dev
 
 web-dev:
