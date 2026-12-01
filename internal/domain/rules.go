@@ -82,7 +82,7 @@ var (
 
 // 枚舉取值。
 var (
-	TermTypes   = []string{"metric", "dimension", "dim_value", "entity", "time_expr", "concept"}
+	TermTypes   = []string{"metric", "dimension", "attribute", "dim_value", "entity", "rule", "time_expr", "concept"}
 	TermStatus  = []string{"draft", "in_review", "published", "deprecated"}
 	AliasTypes  = []string{"slang", "abbr", "colloquial", "english", "typo", "legacy", "synonym"}
 	ActiveState = []string{"active", "inactive"}

@@ -4,7 +4,7 @@
 | `domain` | 業務域 code，小寫，如 `ecommerce` | `list_domains` 返回的 `code`；為空時用服務端默認域（若配置），否則全域 |
 | `subject` | 主題域 path，如 `ecommerce.trade` | `list_domains` 返回的 `subjects[].path`；匹配整棵子樹 |
 | `dataset` | `source:schema.table`（推薦）、`schema.table`、`table`；API 為 `source:operationId` | 直接使用綁定返回的 `dataset` 值；不唯一時會報錯並列出候選 |
-| `term_type` | `metric` 指標 / `dimension` 維度 / `dim_value` 維度取值 / `entity` 實體 / `time_expr` 時間 / `concept` 概念 | |
+| `term_type` | `metric` 指標 / `dimension` 維度 / `attribute` 實體屬性 / `dim_value` 維度取值 / `entity` 實體 / `rule` 業務規則 / `time_expr` 時間 / `concept` 概念 | |
 | `text` / `query` | 用戶原話 | 原樣傳入，不要改寫；繁體、全角、大小寫由服務端統一 |
 | `query_id` | UUID 字符串 | `normalize_text` / `search_terms` / `resolve_terms` 返回 |
 | `entity_index` | 整數 | `normalize_text` 返回的 `entities[].index` |

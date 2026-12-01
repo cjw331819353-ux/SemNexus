@@ -29,6 +29,7 @@ type TermOut struct {
 	Version    int            `json:"version"`
 	ReplacedBy *int64         `json:"replaced_by"`
 	Extra      map[string]any `json:"extra"`
+	Spec       any            `json:"spec,omitempty"` // 結構化定義（元模型）；只在單個術語的接口中返回，未建模時省略
 	domainID   int64
 	subjectID  *int64
 }
@@ -76,6 +77,7 @@ type TermCreate struct {
 	Owner      *string        `json:"owner"`
 	Extra      map[string]any `json:"extra"`
 	Aliases    []AliasIn      `json:"aliases"`
+	Spec       map[string]any `json:"spec,omitempty"` // 結構化定義（元模型），可省略
 }
 
 // TermPatch 術語局部更新；Set* 表示字段出現在請求中。Subject 為空表示清除主題域。
@@ -83,6 +85,8 @@ type TermPatch struct {
 	Subject, Name, NameEn, TermType, Definition, Formula, Owner                                *string
 	Extra                                                                                      map[string]any
 	SetSubject, SetName, SetNameEn, SetTermType, SetDefinition, SetFormula, SetOwner, SetExtra bool
+	Spec                                                                                       map[string]any // 結構化定義；SetSpec 且為 nil 表示清除
+	SetSpec                                                                                    bool
 }
 
 // TermQuery 術語列表過濾條件。
@@ -216,7 +220,15 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 			return nil, err
 		}
 	}
-	return t, audit(ctx, tx, actor, "create", "term", &t.ID, in)
+	if in.Spec != nil {
+		if err := s.saveSpec(ctx, tx, t, in.Spec); err != nil {
+			return nil, err
+		}
+	}
+	if err := audit(ctx, tx, actor, "create", "term", &t.ID, in); err != nil {
+		return nil, err
+	}
+	return s.TermWithSpec(ctx, tx, t.ID)
 }
 
 // UpdateTerm 局部更新術語；已廢棄不可改，已發布的修改升版本，並觸發重建索引。
@@ -244,8 +256,19 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	if p.SetNameEn {
 		t.NameEn = p.NameEn
 	}
-	if p.SetTermType {
+	if p.SetTermType && *p.TermType != t.TermType {
+		if err := guardTypeChange(ctx, tx, t, *p.TermType); err != nil {
+			return nil, err
+		}
 		t.TermType = *p.TermType
+		if t.TermType == "dimension" && !p.SetSpec {
+			// attribute → dimension 時沿用原定義，但 dimension 只能是 kind=dimension 的屬性
+			if a, err := loadAttrDef(ctx, tx, t.ID); err != nil {
+				return nil, err
+			} else if a != nil && a.Kind != "dimension" {
+				return nil, domain.Invalid("term_type: 屬性種類是 %s，不能改為 dimension（請同時提交 spec 或改用 attribute）", a.Kind)
+			}
+		}
 	}
 	if p.SetDefinition {
 		t.Definition = p.Definition
@@ -269,13 +292,18 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 		t.Version, actor.Name); err != nil {
 		return nil, err
 	}
+	if p.SetSpec {
+		if err := s.saveSpec(ctx, tx, t, p.Spec); err != nil {
+			return nil, err
+		}
+	}
 	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
 		return nil, err
 	}
 	if err := audit(ctx, tx, actor, "update", "term", &t.ID, p); err != nil {
 		return nil, err
 	}
-	return s.GetTerm(ctx, tx, t.ID)
+	return s.TermWithSpec(ctx, tx, t.ID)
 }
 
 // Transition 執行生命週期動作。審批時一併發布草稿別名；廢棄時可指定替代術語。
@@ -290,6 +318,21 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	next, err := domain.NextStatus(t.Status, action)
 	if err != nil {
 		return nil, err
+	}
+	// 元模型：提交與審批前運行完整性校驗；審批還要求依賴的術語都已發布
+	if action == "submit" || action == "approve" {
+		if err := s.requireValid(ctx, tx, t.ID); err != nil {
+			return nil, err
+		}
+	}
+	if action == "approve" {
+		pending, err := unpublishedDeps(ctx, tx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) > 0 {
+			return nil, domain.Conflict("依賴的術語尚未發布：%s", strings.Join(pending, ", "))
+		}
 	}
 	if action == "approve" {
 		if _, err := tx.Exec(ctx,
@@ -314,11 +357,19 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 		t.ID, next, t.ReplacedBy, actor.Name); err != nil {
 		return nil, err
 	}
-	t.Status = next
+	if action == "deprecate" && t.ReplacedBy != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO term_relation (from_term_id, to_term_id, rel_type, created_by)
+			VALUES ($1, $2, 'replaced_by', $3) ON CONFLICT DO NOTHING`, t.ID, *t.ReplacedBy, actor.Name); err != nil {
+			return nil, err
+		}
+	}
 	if err := enqueueTerm(ctx, tx, t.ID); err != nil {
 		return nil, err
 	}
-	return t, audit(ctx, tx, actor, action, "term", &t.ID, payload)
+	if err := audit(ctx, tx, actor, action, "term", &t.ID, payload); err != nil {
+		return nil, err
+	}
+	return s.TermWithSpec(ctx, tx, t.ID)
 }
 
 // ---------------- 別名 ----------------

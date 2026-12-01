@@ -1,0 +1,335 @@
+# 11 · 統一語義元模型層（M5 設計稿）
+
+> 狀態：**M5.1（結構與校驗）已完成**，M5.2 ~ M5.4 待實施；落地與設計稿的差異見第 11 節。
+> 上承「統一語義服務層 / 分析語義引擎」，下接「數據綁定與適配層」（[08](08-data-binding.md)）。
+> 已確定的三個決策：
+> 1. **以術語為統一語義對象，按類型掛詳情表**（不另起一套平行的對象表）；
+> 2. **指標分原子 / 派生 / 複合三類**，並記錄可用維度、時間粒度、可加性；
+> 3. **對象級版本快照 + 業務域級語義模型發布（release）**。
+
+## 1. 目標
+
+元模型是後續「分析語義引擎」（指標計算、維度聚合、SQL 編譯）和「本體語義引擎」（概念繼承、關係查詢、推理）共同的底座。它要回答三件事：
+
+1. **業務在說什麼**：概念、實體、屬性、指標、規則各是什麼，彼此什麼關係；
+2. **怎麼算**：指標由哪個度量、什麼聚合、哪些限定條件、哪個時間週期組成；
+3. **落在哪**：每個語義對象綁定到哪些表 / API 字段與枚舉值（已有，複用綁定層）。
+
+## 2. 八個組成部分與現狀
+
+| 組成 | 現狀 | M5 做什麼 |
+|------|------|-----------|
+| 業務概念 | `term`（`concept` 類型），有名稱、定義、別名、生命週期 | 保持；新增概念層級（`is_a`）的遍歷與一致性校驗 |
+| 業務實體 | `term_type=entity`，只有文字定義 | 新增 `entity_def`：主鍵屬性、粒度說明、主數據集 |
+| 實體屬性 | `dimension` 術語，未歸屬實體 | 新增 `attribute_def`：所屬實體、屬性種類、數據類型、單位、枚舉來源 |
+| 語義關係 | `term_relation` 表已建但未對外使用 | 對外開放通用語義關係；新增 `entity_relation`（基數 + 關聯鍵） |
+| 度量指標 | `metric` 術語 + 文字口徑 `formula` + 綁定表達式 | 新增 `metric_def`：原子 / 派生 / 複合，可用維度、時間粒度、可加性 |
+| 業務規則 | 只有綁定上的 `filter_expr` 文本 | 新增 `rule` 類型與 `rule_def`：結構化條件樹，供派生指標與查詢複用 |
+| 語義映射 | `alias_binding` / `field_binding` / `value_mapping`（已完成） | 增加與元模型的一致性校驗（屬性只能綁到其實體的數據集等） |
+| 版本與治理 | `status` 生命週期、`version` 整數、`audit_log` | 新增 `term_version` 快照、`semantic_release` 發布、依賴圖與影響分析 |
+
+## 3. 總體模型
+
+```mermaid
+erDiagram
+    TERM ||--o| ENTITY_DEF : "type=entity"
+    TERM ||--o| ATTRIBUTE_DEF : "type=attribute/dimension"
+    TERM ||--o| METRIC_DEF : "type=metric"
+    TERM ||--o| RULE_DEF : "type=rule"
+    ENTITY_DEF ||--o{ ATTRIBUTE_DEF : owns
+    ENTITY_DEF ||--o{ ENTITY_RELATION : "from / to"
+    METRIC_DEF }o--o{ ATTRIBUTE_DEF : "allowed dimensions"
+    METRIC_DEF }o--o{ RULE_DEF : "modifiers"
+    TERM ||--o{ TERM_DEPENDENCY : "depends on"
+    TERM ||--o{ TERM_VERSION : snapshots
+    SEMANTIC_RELEASE ||--o{ RELEASE_ITEM : freezes
+    RELEASE_ITEM }o--|| TERM_VERSION : pins
+```
+
+**原則：`term` 是唯一的語義對象。** 名稱、別名、業務域 / 主題域、負責人、生命週期、檢索都沿用現有實現；類型相關的結構放在詳情表，API 中以 `spec` 字段出現。這樣檢索、別名、MCP、管理端不需要重寫，只是多讀一塊 `spec`。
+
+### 3.1 術語類型調整
+
+| term_type | 含義 | 詳情表 | 備註 |
+|-----------|------|--------|------|
+| `concept` | 純業務概念 | — | 不變 |
+| `entity` | 業務實體（訂單、買家、商品） | `entity_def` | 原有，補結構 |
+| `attribute` | 實體屬性（新增） | `attribute_def` | 標識、描述、度量來源、時間等屬性 |
+| `dimension` | 可分組的屬性 | `attribute_def` | 原有類型保留，等價於 `kind=dimension` 的屬性，避免破壞現有調用方 |
+| `dim_value` | 維度取值 | — | 不變；新增關係 `value_of` 指向所屬屬性 |
+| `metric` | 指標 | `metric_def` | 原有，補結構 |
+| `rule` | 業務規則（新增） | `rule_def` | 限定條件 / 校驗約束 |
+| `time_expr` | 時間口徑（近 30 天、本財年） | — | 不變；作為派生指標的時間週期 |
+
+## 4. 表結構（遷移 `0005_semantic_metamodel`）
+
+以下所有引用都存 `term.id`；API 的輸入輸出用術語編碼（`domain:code` 或同域內的 `code`），由 Go 解析。
+
+```sql
+-- 實體
+CREATE TABLE entity_def (
+  term_id            BIGINT PRIMARY KEY REFERENCES term(id) ON DELETE CASCADE,
+  grain              TEXT,                       -- 粒度說明：「一行 = 一筆訂單」
+  primary_dataset_id BIGINT REFERENCES dataset(id) ON DELETE SET NULL
+);
+
+-- 屬性（attribute / dimension 術語）
+CREATE TABLE attribute_def (
+  term_id        BIGINT PRIMARY KEY REFERENCES term(id) ON DELETE CASCADE,
+  entity_term_id BIGINT NOT NULL REFERENCES term(id),
+  kind           VARCHAR(16) NOT NULL,   -- identifier | dimension | measure | time | descriptive
+  data_type      VARCHAR(16) NOT NULL,   -- string | integer | decimal | boolean | date | datetime
+  is_key         BOOLEAN NOT NULL DEFAULT false,
+  unit           VARCHAR(32),            -- 元、件、%
+  time_grains    VARCHAR(16)[]           -- kind=time 時可用的粒度：day/week/month/quarter/year
+);
+
+-- 實體關係（結構性關係，供後續關聯查詢與 SQL 編譯）
+CREATE TABLE entity_relation (
+  id             BIGSERIAL PRIMARY KEY,
+  from_entity_id BIGINT NOT NULL REFERENCES term(id) ON DELETE CASCADE,
+  to_entity_id   BIGINT NOT NULL REFERENCES term(id) ON DELETE CASCADE,
+  name           VARCHAR(64) NOT NULL,   -- placed_by（訂單 → 買家）
+  cardinality    VARCHAR(16) NOT NULL,   -- one_to_one | one_to_many | many_to_one | many_to_many
+  join_keys      JSONB NOT NULL,         -- [{"from":"order.buyer_id","to":"buyer.id"}]（屬性 term_id）
+  description    TEXT,
+  UNIQUE (from_entity_id, to_entity_id, name)
+);
+
+-- 指標
+CREATE TABLE metric_def (
+  term_id            BIGINT PRIMARY KEY REFERENCES term(id) ON DELETE CASCADE,
+  metric_kind        VARCHAR(16) NOT NULL,  -- atomic | derived | composite
+  -- 原子：度量屬性 + 聚合
+  measure_attr_id    BIGINT REFERENCES term(id),
+  aggregation        VARCHAR(16),           -- sum | count | count_distinct | avg | min | max
+  -- 派生：原子指標 + 時間週期 + 修飾規則（metric_modifier）
+  base_metric_id     BIGINT REFERENCES term(id),
+  time_period_id     BIGINT REFERENCES term(id),   -- time_expr 術語
+  -- 複合：其他指標的四則運算，佔位符為指標編碼，如 {pay_amount} / {pay_buyers}
+  formula_expr       TEXT,
+  -- 通用
+  additivity         VARCHAR(16) NOT NULL DEFAULT 'additive', -- additive | semi_additive | non_additive
+  default_time_grain VARCHAR(16),
+  unit               VARCHAR(32),
+  format             VARCHAR(32),          -- 0.00 / 0.0% / ¥#,##0
+  direction          VARCHAR(16)           -- higher_better | lower_better | neutral
+);
+CREATE TABLE metric_modifier (            -- 派生指標的限定規則（AND 關係）
+  metric_term_id BIGINT REFERENCES term(id) ON DELETE CASCADE,
+  rule_term_id   BIGINT REFERENCES term(id),
+  PRIMARY KEY (metric_term_id, rule_term_id)
+);
+CREATE TABLE metric_dimension (           -- 可用維度；派生 / 複合默認取上游的交集
+  metric_term_id BIGINT REFERENCES term(id) ON DELETE CASCADE,
+  attr_term_id   BIGINT REFERENCES term(id),
+  PRIMARY KEY (metric_term_id, attr_term_id)
+);
+
+-- 業務規則
+CREATE TABLE rule_def (
+  term_id        BIGINT PRIMARY KEY REFERENCES term(id) ON DELETE CASCADE,
+  rule_kind      VARCHAR(16) NOT NULL,   -- filter（限定條件） | constraint（校驗約束）
+  entity_term_id BIGINT NOT NULL REFERENCES term(id),
+  condition      JSONB NOT NULL,         -- 結構化條件樹，見 §5.3
+  severity       VARCHAR(16)             -- constraint 專用：error | warning
+);
+
+-- 依賴圖：由各 spec 推導並在保存時重建，用於循環檢測、影響分析、發布閉包
+CREATE TABLE term_dependency (
+  term_id    BIGINT REFERENCES term(id) ON DELETE CASCADE,
+  depends_on BIGINT REFERENCES term(id) ON DELETE CASCADE,
+  kind       VARCHAR(24) NOT NULL,       -- owner_entity | measure | base_metric | time_period | modifier
+                                         -- | formula | dimension | rule_attr | is_a | value_of ...
+  PRIMARY KEY (term_id, depends_on, kind)
+);
+
+-- 對象版本快照：每次審批通過寫一行
+CREATE TABLE term_version (
+  term_id     BIGINT REFERENCES term(id) ON DELETE CASCADE,
+  version     INT NOT NULL,
+  snapshot    JSONB NOT NULL,            -- term + spec + 關係 + 綁定 + 別名，自包含
+  change_note TEXT,
+  approved_by VARCHAR(128),
+  approved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (term_id, version)
+);
+
+-- 語義模型發布：凍結一個業務域在某一時刻的全部已發布對象版本
+CREATE TABLE semantic_release (
+  id          BIGSERIAL PRIMARY KEY,
+  domain_id   BIGINT NOT NULL REFERENCES business_domain(id),
+  tag         VARCHAR(64) NOT NULL,      -- 2026.12.1
+  notes       TEXT,
+  status      VARCHAR(16) NOT NULL DEFAULT 'active', -- active | retired
+  created_by  VARCHAR(128),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (domain_id, tag)
+);
+CREATE TABLE release_item (
+  release_id BIGINT REFERENCES semantic_release(id) ON DELETE CASCADE,
+  term_id    BIGINT NOT NULL,
+  version    INT NOT NULL,
+  PRIMARY KEY (release_id, term_id),
+  FOREIGN KEY (term_id, version) REFERENCES term_version(term_id, version)
+);
+```
+
+`term_relation` 增加 `id`、`props JSONB`，`rel_type` 擴充為 `is_a | part_of | related | antonym | replaced_by | value_of`。
+
+## 5. 各部分的規則
+
+### 5.1 實體與屬性
+
+- 屬性必須歸屬一個實體；`is_key` 屬性即實體標識，一個實體至少一個 key 才能發布。
+- 屬性的字段綁定只能落在其實體的數據集上：實體的 `primary_dataset`，或通過 `field_binding(role=key)` 登記了該實體 key 的數據集。
+- **身份映射**：同一實體在不同數據集 / API 中的標識字段，以實體 key 屬性的多條 `field_binding(role=key)` 表示，不另建表。
+- `dim_value` 用 `value_of` 關係指向所屬屬性，其 `value_mapping` 必須落在該屬性綁定的字段上。
+
+### 5.2 指標
+
+| 類型 | 必填 | 例子 |
+|------|------|------|
+| 原子 `atomic` | `measure_attr`（kind=measure 或 identifier）、`aggregation` | 支付金額 = `SUM(訂單.支付金額)`；支付買家數 = `COUNT_DISTINCT(訂單.買家ID)` |
+| 派生 `derived` | `base_metric`（原子），`time_period` 與 `modifiers` 至少一項 | 近 30 天 · 已支付訂單 · 支付金額 |
+| 複合 `composite` | `formula_expr`，只引用其他指標 | 客單價 = `{pay_amount} / {pay_buyers}` |
+
+- 公式語法：`{指標編碼}`、數字常量、`+ - * /`、括號；由 Go 解析，引用寫入 `term_dependency(kind=formula)`。
+- 可用維度：原子指標顯式列出（必須是度量所屬實體或其 `many_to_one` 可達實體的屬性）；派生 / 複合未列時取上游交集，列了則必須是交集的子集。
+- `count_distinct` 與比率類複合指標默認 `non_additive`；聚合為 `sum` 的原子指標默認 `additive`。
+- 原有 `formula` 文本字段保留為「業務口徑說明」，給人看；`metric_def` 是給機器算的。
+
+### 5.3 業務規則
+
+條件樹只引用屬性術語，不寫 SQL，這樣同一規則可以編譯到不同數據源（MySQL / StarRocks / Oracle / API 參數）：
+
+```json
+{"and": [
+  {"attr": "order.status", "op": "in", "values": ["PAID", "SHIPPED", "DONE"]},
+  {"not": {"attr": "order.is_test", "op": "eq", "values": [true]}}
+]}
+```
+
+- 運算符沿用 `value_mapping`：`eq | ne | in | not_in | between | like`，另加 `is_null | not_null`；值類型按屬性 `data_type` 校驗。
+- 也允許 `{"term": "vip_buyer"}` 引用 `dim_value` 術語，複用其值映射。
+- 條件中的屬性必須屬於規則的實體，或其 `many_to_one` 可達實體。
+- `filter` 規則用作派生指標的修飾和查詢時的限定條件；`constraint` 規則描述數據應滿足的約束（後續數據質量檢查使用），本期只存儲和校驗。
+
+### 5.4 語義關係
+
+- 通用關係（`term_relation`）：`is_a` 必須同類型且無環；`replaced_by` 只能由 deprecate 動作寫入。
+- 結構關係（`entity_relation`）：兩端都是實體；`join_keys` 兩側都是對應實體的屬性，數據類型一致。
+- 「可達實體」= 沿 `many_to_one` / `one_to_one` 方向可以到達的實體，用於維度與規則的合法性判斷（避免指標被扇出重複計算）。
+
+## 6. 版本與治理
+
+### 6.1 生命週期
+
+沿用 `draft → in_review → published → deprecated`，增加：
+
+1. **提交校驗**：`submit` 前運行 §5 的全部規則，失敗返回 422 並列出每條問題；`POST /terms/{ref}:validate` 可單獨運行。
+2. **依賴就緒**：`approve` 時其依賴必須已發布（或在同一批審批中）。
+3. **修改已發布對象**：在草稿副本上編輯，當前發布版繼續對外；審批後版本號 +1，寫 `term_version` 快照。
+4. **廢棄保護**：有已發布的下游依賴時不能直接 deprecate，必須指定 `replaced_by` 或先處理下游；返回下游清單。
+
+### 6.2 影響分析
+
+`GET /terms/{ref}/lineage?direction=up|down&depth=n` 基於 `term_dependency` 返回上游 / 下游。管理端在編輯、廢棄前展示「將影響 N 個指標 / 規則」。
+
+### 6.3 語義模型發布
+
+- `POST /domains/{code}/releases {tag, notes}`：凍結該域當前全部 published 對象的版本；跨域依賴（如 `common` 域的時間口徑）按閉包一併寫入。
+- 讀取接口（`/terms/{ref}`、`/search`、`/resolve`、`/normalize`、`/bindings/lookup`、MCP）增加可選參數 `release=ecommerce@2026.12.1`：指定時從快照讀，不指定時讀最新發布版。
+- `GET /domains/{code}/releases/{tag}/diff?from=<tag>`：兩次發布之間新增 / 修改 / 廢棄的對象。
+- `GET /domains/{code}/releases/{tag}/manifest`：導出 YAML，可放進 Git，也作為下游分析引擎的輸入。
+
+## 7. 接口
+
+| 接口 | 說明 |
+|------|------|
+| `POST /terms`、`PATCH /terms/{ref}` | 請求體增加 `spec`，結構按 term_type 決定；草稿可不完整，提交時校驗 |
+| `GET /terms/{ref}` | 返回 `spec`（引用展開為術語摘要）；依賴摘要隨 lineage 在 M5.2 提供 |
+| `POST /terms/{ref}:validate` | 只校驗不保存 |
+| `GET /terms/{ref}/lineage` | 上下游依賴 |
+| `GET /terms/{ref}/versions`、`/versions/{v}`、`/versions/{v}/diff?to=` | 版本歷史與差異 |
+| `GET/POST /terms/{ref}/relations`、`DELETE /term-relations/{id}` | 通用語義關係 |
+| `GET/POST /entity-relations`、`PATCH/DELETE /entity-relations/{id}` | 實體關係 |
+| `GET /entities/{ref}/model` | 實體 + 屬性 + 關係 + 以它為主體的指標與規則，一次返回 |
+| `GET/POST /domains/{code}/releases`、`/{tag}`、`/{tag}/diff`、`/{tag}/manifest` | 語義模型發布 |
+| `POST /metamodel:import` | 元模型 YAML 清單導入（dry-run、冪等，與綁定清單同一風格） |
+
+**MCP**：`get_term` 帶出 `spec`；新增 `explain_metric`（逐層展開派生 / 複合指標到原子度量、規則與時間週期）和 `get_entity_model`；`resolve` / `normalize` 的結果附帶指標類型與可用維度。指南新增 `metamodel` 主題，並更新 `sql` 主題：「派生指標的限定條件必須來自 `explain_metric`，不得自行推測」。
+
+**管理端**：術語編輯頁按類型顯示結構化表單（實體屬性表、指標構建器、條件樹編輯器）；新增「實體模型」頁（實體、屬性、關係圖）、「版本」頁簽（快照與差異）、「發布」頁（發布列表、差異、導出）。
+
+## 8. 示例（演示數據將補充）
+
+```yaml
+domain: ecommerce
+entities:
+  - code: order        name: 訂單   grain: 一行一筆訂單   primary_dataset: demo_dw:dw.dwd_order
+    attributes:
+      - {code: order.id,       name: 訂單ID,   kind: identifier, data_type: string, is_key: true}
+      - {code: order.buyer_id, name: 買家ID,   kind: identifier, data_type: string}
+      - {code: order.status,   name: 訂單狀態, kind: dimension,  data_type: string}
+      - {code: order.pay_amt,  name: 支付金額, kind: measure,    data_type: decimal, unit: 元}
+      - {code: order.pay_time, name: 支付時間, kind: time,       data_type: datetime, time_grains: [day, month]}
+  - code: buyer        name: 買家
+    attributes:
+      - {code: buyer.id,    name: 買家ID,   kind: identifier, data_type: string, is_key: true}
+      - {code: buyer.level, name: 會員等級, kind: dimension,  data_type: string}
+entity_relations:
+  - {from: order, to: buyer, name: placed_by, cardinality: many_to_one,
+     join_keys: [{from: order.buyer_id, to: buyer.id}]}
+rules:
+  - code: paid_order   name: 已支付訂單   kind: filter   entity: order
+    condition: {attr: order.status, op: in, values: [PAID, SHIPPED, DONE]}
+metrics:
+  - {code: pay_amount, name: 支付金額,   kind: atomic, measure: order.pay_amt,  aggregation: sum,
+     dimensions: [order.status, buyer.level], default_time_grain: day}
+  - {code: pay_buyers, name: 支付買家數, kind: atomic, measure: order.buyer_id, aggregation: count_distinct,
+     dimensions: [buyer.level]}
+  - {code: pay_amount_30d, name: 近30天支付金額, kind: derived, base: pay_amount,
+     time_period: last_30_days, modifiers: [paid_order]}
+  - {code: avg_order_value, name: 客單價, kind: composite, formula: "{pay_amount} / {pay_buyers}"}
+```
+
+## 9. 實施步驟與驗收
+
+| 步驟 | 內容 | 驗收 |
+|------|------|------|
+| M5.1 結構與校驗 | 遷移 0005；`domain` 中的類型、運算符、公式解析與校驗；`spec` 讀寫；依賴圖；實體 / 語義關係接口；`:validate` | Go 單元測試覆蓋全部校驗規則（循環、可達性、類型、公式）；契約測試覆蓋 CRUD 與 422 |
+| M5.2 版本與發布 | 草稿副本編輯、快照、版本差異、廢棄保護、lineage、release 創建 / diff / manifest、`release` 參數 | 契約測試：發布後修改不影響按 release 讀取；跨域閉包；diff 正確 |
+| M5.3 消費側 | search / resolve / normalize / lookup 附帶 spec 摘要；MCP `explain_metric`、`get_entity_model` 與 `metamodel` 指南；元模型清單導入；演示數據 | MCP 測試；`make seed` 後示例全部發布並可解釋 |
+| M5.4 管理端與文檔 | 結構化表單、實體模型頁、版本、發布頁；更新 02 / 05 / 07 / 10 | 管理端操作走通示例全流程 |
+
+## 10. 兼容性
+
+- 遷移只新增表和列，不改寫現有數據；現有 `entity` / `metric` / `dimension` 術語沒有 `spec` 時視為「未建模」，繼續正常檢索與綁定，管理端提示補齊。
+- 未建模的已發布術語不受新校驗影響；一旦補 `spec` 並重新提交，就按新規則校驗。
+- 不帶 `release` 參數的現有調用方行為不變。
+
+## 11. M5.1 落地說明
+
+已交付：遷移 `0005_semantic_metamodel`、`internal/domain/metamodel.go`（枚舉、公式解析、條件樹、取值類型）、
+`internal/app/metamodel*.go`（spec 讀寫、依賴圖、完整性校驗、語義關係、實體關係、實體模型）、
+`internal/api/handlers_metamodel.go`，以及單元測試 `internal/domain/metamodel_test.go` 和契約測試 `tests/contract/test_metamodel.py`。
+
+與設計稿的差異和補充：
+
+| 項目 | 落地方式 |
+|------|---------|
+| 草稿可以不完整 | `attribute_def.entity_term_id / data_type`、`rule_def.entity_term_id / condition` 允許為空；保存時只校驗結構、枚舉、引用存在且類型正確、指標引用無環（422），完整性在 `:validate` / 提交 / 審批時檢查 |
+| spec 的輸出 | 只在單個術語的接口（創建、讀取、修改、生命週期動作）返回；未建模時不返回 `spec` 字段；列表接口不帶 spec |
+| 引用寫法 | 輸入接受整數 id、`code`（同業務域）、`domain:code`、帶 `id` 的對象；輸出展開為 `{id, domain, code, name, term_type, status}`，因此 GET 的 spec 可原樣寫回 |
+| 指標輸出 | `additivity` 未顯式指定時給出推導值（原子按聚合、派生沿用基礎指標、複合不可加）；複合指標附 `formula_refs`；派生指標附 `modifiers` |
+| 實體 spec | `keys` 由 `is_key` 屬性推導，只讀；`primary_dataset` 接受數據集 id 或 `source:schema.table` |
+| 校驗範圍 | 有 `entity_def` 或有屬性指向的實體才算已建模；`attribute` / `rule` 類型必須有 spec 才能提交；其餘類型沒有 spec 時視為未建模（`modeled: false`），不做元模型校驗 |
+| 額外校驗 | 引用了已廢棄術語；屬性的字段綁定不在實體的數據集上；`value_of` 維度取值的值映射不在屬性綁定的字段上 |
+| 審批 | 依賴的術語必須已發布，否則 409 並列出未發布的依賴 |
+| 類型變更 | 改變 spec 種類時，若被其他術語引用則 409，否則清除舊定義；attribute → dimension 要求屬性種類為 dimension |
+| 語義關係 | `is_a` 兩端類型相同且無環；`value_of` 只能從 dim_value 指向屬性；`replaced_by` 由廢棄動作自動登記，不能手工新增或刪除 |
+| 實體關係 | 關係名遵循編碼格式，同一對實體下唯一；關聯鍵兩側必須分屬兩端實體且數據類型一致；兩端實體不可修改 |
+| 可達性 | 沿 `many_to_one` / `one_to_one`（及反向的 `one_to_many`）可到達的實體；原子指標的維度、派生指標的修飾規則、規則條件中的屬性都必須可達 |
+
+M5.2 起：草稿副本編輯與版本快照、lineage、廢棄保護、release；M5.3：檢索 / MCP 帶 spec、元模型清單導入、演示數據；M5.4：管理端。

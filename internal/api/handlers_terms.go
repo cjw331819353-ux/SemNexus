@@ -81,6 +81,7 @@ func (s *Server) createTerm(w http.ResponseWriter, r *http.Request) {
 		Formula:    b.str("formula", false, true, 0, 0),
 		Owner:      b.str("owner", false, true, 0, 0),
 		Extra:      b.object("extra", false),
+		Spec:       b.object("spec", true),
 	}
 	b.list("aliases", func(_ int, item *body) { in.Aliases = append(in.Aliases, readAlias(item)) })
 	if err := b.err(); err != nil {
@@ -97,7 +98,7 @@ func (s *Server) getTerm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.GetTerm(r.Context(), t, id) })
+	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.TermWithSpec(r.Context(), t, id) })
 	respond(w, r, http.StatusOK, out, err)
 }
 
@@ -126,6 +127,7 @@ func (s *Server) updateTerm(w http.ResponseWriter, r *http.Request) {
 		SetFormula: b.has("formula"), Formula: b.str("formula", false, true, 0, 0),
 		SetOwner: b.has("owner"), Owner: b.str("owner", false, true, 0, 0),
 		SetExtra: b.has("extra"), Extra: b.object("extra", false),
+		SetSpec: b.has("spec"), Spec: b.object("spec", true),
 	}
 	if err := b.err(); err != nil {
 		writeError(w, r, err)
@@ -135,10 +137,16 @@ func (s *Server) updateTerm(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, out, err)
 }
 
-// termAction POST /terms/{id}:submit|approve|reject|deprecate
+// termAction POST /terms/{id}:submit|approve|reject|deprecate|validate
 // 路由層：deprecate 需要 reviewer，其餘需要 writer；具體動作所需角色在用例中再校驗。
+// validate 只運行元模型校驗、不改狀態，reader 即可調用。
 func (s *Server) termAction(w http.ResponseWriter, r *http.Request) {
 	id, action, ok := termRef(w, r, true)
+	if ok && action == "validate" {
+		out, err := tx(s, r, func(t pgx.Tx) (*app.ValidationOut, error) { return s.svc.ValidateTerm(r.Context(), t, id) })
+		respond(w, r, http.StatusOK, out, err)
+		return
+	}
 	if !ok || !domain.IsLifecycleAction(action) {
 		if ok {
 			writeProblem(w, r, http.StatusNotFound, "Not Found", "接口不存在")

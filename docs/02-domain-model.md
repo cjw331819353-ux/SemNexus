@@ -37,11 +37,16 @@ erDiagram
 | 類型 | 含義 | 典型綁定 |
 |------|------|---------|
 | `metric` | 指標 | FieldBinding（聚合表達式） |
-| `dimension` | 維度 | FieldBinding（字段） |
+| `dimension` | 維度（可分組的實體屬性） | FieldBinding（字段） |
+| `attribute` | 實體屬性（標識、度量、時間、描述；M5 新增） | FieldBinding（字段） |
 | `dim_value` | 維度取值 / 枚舉值 | ValueMapping |
 | `entity` | 業務實體 | 數據集 |
+| `rule` | 業務規則（限定條件 / 校驗約束；M5 新增） | 條件樹引用屬性，不直接綁定 |
 | `time_expr` | 時間口徑（本月、上季度、財年） | 規則（見 03 文檔） |
 | `concept` | 純業務概念，無直接數據綁定 | — |
+
+> entity / attribute / dimension / metric / rule 可帶結構化定義 `spec`（實體主鍵、屬性所屬實體、原子 / 派生 / 複合指標、條件樹等），
+> 表結構與規則見 [11-semantic-metamodel.md](11-semantic-metamodel.md)。
 
 ## 3. 表結構（PostgreSQL，核心字段）
 

@@ -183,6 +183,16 @@ func (s *Server) Handler() http.Handler {
 			r.Delete("/value-mappings/{id}", s.deleteTermBinding(true))
 			r.Post("/bindings/lookup", s.lookupBindings)
 			r.Post("/bindings:import", s.importBindings)
+
+			// 統一語義元模型（M5.1）：語義關係、實體關係、實體模型；術語 spec 隨 /terms 一起讀寫
+			r.Get("/terms/{ref}/relations", s.listTermRelations)
+			r.Post("/terms/{ref}/relations", s.addTermRelation)
+			r.Delete("/term-relations/{id}", s.deleteTermRelation)
+			r.Get("/entity-relations", s.listEntityRelations)
+			r.Post("/entity-relations", s.createEntityRelation)
+			r.Patch("/entity-relations/{id}", s.updateEntityRelation)
+			r.Delete("/entity-relations/{id}", s.deleteEntityRelation)
+			r.Get("/entities/{ref}/model", s.entityModel)
 		})
 	})
 	return r

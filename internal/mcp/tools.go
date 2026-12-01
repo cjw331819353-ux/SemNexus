@@ -110,7 +110,8 @@ const (
 	datasetDesc = "數據集 schema.table（如 dw.dws_trade_d）；只返回該表上的綁定"
 )
 
-var termTypes = []string{"metric", "dimension", "dim_value", "entity", "time_expr", "concept"}
+// termTypes 與 domain.TermTypes 保持一致（M5 起新增 attribute / rule）。
+var termTypes = []string{"metric", "dimension", "attribute", "dim_value", "entity", "rule", "time_expr", "concept"}
 
 // readOnly / writeSafe 工具註解：只讀；可寫但不破壞、不冪等、封閉世界。
 var (

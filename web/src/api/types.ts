@@ -4,7 +4,15 @@
  */
 
 export type TermStatus = "draft" | "in_review" | "published" | "deprecated";
-export type TermType = "metric" | "dimension" | "dim_value" | "entity" | "time_expr" | "concept";
+export type TermType =
+  | "metric"
+  | "dimension"
+  | "attribute"
+  | "dim_value"
+  | "entity"
+  | "rule"
+  | "time_expr"
+  | "concept";
 
 export interface SubjectNode {
   id: number;

@@ -49,3 +49,4 @@ SemNexus 是一個**企業語義中台**：把散落在業務人員口中的「�
 - [08-data-binding.md](08-data-binding.md) — 數據綁定層：SQL / OpenAPI 數據源同步、表字段與 API 映射、映射清單
 - [09-go-core-python-engine.md](09-go-core-python-engine.md) — **Go 核心 + Python 智能引擎**：邊界、gRPC 契約、目錄結構、遷移步驟
 - [10-web-console.md](10-web-console.md) — 管理端：頁面、設計規範、運行方式
+- [11-semantic-metamodel.md](11-semantic-metamodel.md) — 統一語義元模型層（M5 設計稿）：實體、屬性、指標、規則、關係、版本與發布

@@ -51,8 +51,10 @@ export function TermStatusTag({ status }: { status: TermStatus }) {
 export const TERM_TYPE_TEXT: Record<string, string> = {
   metric: "指標",
   dimension: "維度",
+  attribute: "屬性",
   dim_value: "維度取值",
   entity: "實體",
+  rule: "規則",
   time_expr: "時間",
   concept: "概念",
 };
