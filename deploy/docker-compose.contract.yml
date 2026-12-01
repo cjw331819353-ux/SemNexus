@@ -9,7 +9,7 @@ services:
     environment:
       SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus?pool_max_conns=1
       # 驗收憑據及身分提供者與開發者的部署環境獨立。
-      SEMNEXUS_API_KEYS: &contract-keys dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader
+      SEMNEXUS_API_KEYS: dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader
       SEMNEXUS_CONSOLE_ORIGIN: http://localhost:8080
       SEMNEXUS_OIDC_ISSUER: ""
       SEMNEXUS_OIDC_CLIENT_ID: ""
@@ -24,10 +24,6 @@ services:
     ports: !reset []
   gateway:
     ports: !reset []
-  service:
-    environment:
-      SEMNEXUS_INDEX_SYNC: ${SEMNEXUS_CONTRACT_PYTHON_SYNC:-false}
-      SEMNEXUS_API_KEYS: *contract-keys
   warehouse:
     ports: !reset []
     volumes: !override

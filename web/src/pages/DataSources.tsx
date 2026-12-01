@@ -1,28 +1,21 @@
-import { ApiOutlined, DatabaseOutlined, PlusOutlined, SyncOutlined } from "@ant-design/icons";
+import { ApiOutlined, DatabaseOutlined, EditOutlined, PlusOutlined, SyncOutlined } from "@ant-design/icons";
 import {
   Alert,
   App,
   Button,
   Card,
   Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Radio,
-  Select,
   Space,
   Table,
   Tabs,
   Tag,
 } from "antd";
-import yaml from "js-yaml";
 import { useState } from "react";
 import { api } from "../api/client";
 import { errorText, useQuery } from "../api/hooks";
 import type { DataSource, DataSourceHealth, Dataset, DatasetField, SyncRun } from "../api/types";
 import { ErrorAlert, KindTag, PageHeader, SyncTag, fmtTime } from "../components/common";
-import { DomainSelect } from "../components/DomainSelect";
+import { SourceForm } from "../components/SourceForm";
 
 /** 同步統計中展示的關鍵指標。 */
 const STAT_LABELS: [string, string][] = [
@@ -181,132 +174,12 @@ function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () =>
   );
 }
 
-/**
- * 新建數據源彈窗。
- * SQL：只填憑據引用（env:VAR），連接串放在 service 的環境變量中；
- * OpenAPI：填文檔 URL，或粘貼 YAML / JSON 文檔（前端解析後內聯提交）。
- */
-function CreateSourceModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
-  const kind = Form.useWatch("kind", form);
-  const specMode = Form.useWatch("spec_mode", form);
-
-  /** 組裝 config 並提交。 */
-  const submit = async () => {
-    const v = await form.validateFields();
-    const config: Record<string, unknown> = {};
-    if (v.kind === "sql") {
-      if (v.schemas?.length) config.schemas = v.schemas;
-      if (v.include?.length) config.include = v.include;
-      if (v.exclude?.length) config.exclude = v.exclude;
-    } else if (v.spec_mode === "url") {
-      config.spec_url = v.spec_url;
-    } else {
-      try {
-        config.spec = yaml.load(v.spec_text);
-      } catch (e) {
-        message.error(`OpenAPI 文檔解析失敗：${(e as Error).message}`);
-        return;
-      }
-    }
-    try {
-      await api.post("/datasources", {
-        code: v.code,
-        name: v.name,
-        kind: v.kind,
-        domain: v.domain,
-        credential_ref: v.credential_ref || undefined,
-        sync_interval_minutes: v.sync_interval_minutes || undefined,
-        config,
-      });
-      message.success("數據源已創建，可點擊「同步」讀取元數據");
-      form.resetFields();
-      onCreated();
-    } catch (e) {
-      message.error(errorText(e));
-    }
-  };
-
-  return (
-    <Modal title="新建數據源" open={open} onCancel={onClose} onOk={submit} okText="創建" width={620}>
-      <Form form={form} layout="vertical" initialValues={{ kind: "sql", spec_mode: "url" }}>
-        <Form.Item name="kind" label="類型">
-          <Radio.Group
-            optionType="button"
-            options={[
-              { value: "sql", label: "數據庫（MySQL / StarRocks / Oracle）" },
-              { value: "openapi", label: "OpenAPI 接口" },
-            ]}
-          />
-        </Form.Item>
-        <Space.Compact block>
-          <Form.Item name="name" label="名稱" rules={[{ required: true }]} style={{ flex: 1 }}>
-            <Input placeholder="如：銷售庫" />
-          </Form.Item>
-          <Form.Item name="code" label="編碼" rules={[{ required: true, pattern: /^[a-z][a-z0-9_]*$/ }]} style={{ flex: 1, marginLeft: 12 }}>
-            <Input placeholder="如：sales_db" />
-          </Form.Item>
-        </Space.Compact>
-        <Form.Item name="domain" label="默認業務域">
-          <DomainSelect allowClear />
-        </Form.Item>
-        <Form.Item
-          name="credential_ref"
-          label="憑據引用"
-          rules={kind === "sql" ? [{ required: true, pattern: /^env:[A-Za-z_][A-Za-z0-9_]*$/, message: "格式 env:VAR_NAME" }] : []}
-          extra={
-            kind === "sql"
-              ? "指向 Go 核心 / 同步進程中保存連接 URL 的環境變量，平台不保存密碼明文。格式：mysql://user:pass@host:3306/db、starrocks://user:pass@host:9030/db、oracle://user:pass@host:1521/SERVICE"
-              : "可選：拉取文檔用的 Bearer Token 所在環境變量"
-          }
-        >
-          <Input placeholder="env:SEMNEXUS_DS_SALES_URL" className="mono" />
-        </Form.Item>
-        {kind === "sql" ? (
-          <>
-            <Form.Item name="schemas" label="Schema" extra="MySQL / StarRocks 為庫名，Oracle 為用戶名；為空時讀取連接 URL 中的默認庫（Oracle 為登錄用戶）">
-              <Select mode="tags" open={false} placeholder="如：dw、ods" />
-            </Form.Item>
-            <Space.Compact block>
-              <Form.Item name="include" label="包含表（通配）" style={{ flex: 1 }}>
-                <Select mode="tags" open={false} placeholder="如：dws_*" />
-              </Form.Item>
-              <Form.Item name="exclude" label="排除表（通配）" style={{ flex: 1, marginLeft: 12 }}>
-                <Select mode="tags" open={false} placeholder="如：tmp_*" />
-              </Form.Item>
-            </Space.Compact>
-          </>
-        ) : (
-          <>
-            <Form.Item name="spec_mode" label="文檔來源">
-              <Radio.Group options={[{ value: "url", label: "URL" }, { value: "inline", label: "粘貼文檔" }]} />
-            </Form.Item>
-            {specMode === "inline" ? (
-              <Form.Item name="spec_text" label="OpenAPI 3 文檔（YAML / JSON）" rules={[{ required: true }]}>
-                <Input.TextArea className="mono" autoSize={{ minRows: 8, maxRows: 16 }} />
-              </Form.Item>
-            ) : (
-              <Form.Item name="spec_url" label="文檔 URL" rules={[{ required: true, type: "url" }]}>
-                <Input placeholder="https://api.example.com/openapi.json" />
-              </Form.Item>
-            )}
-          </>
-        )}
-        <Form.Item name="sync_interval_minutes" label="定時同步（分鐘）" extra="為空只手動同步，最小 5 分鐘">
-          <InputNumber min={5} style={{ width: 160 }} />
-        </Form.Item>
-      </Form>
-    </Modal>
-  );
-}
-
 /** 數據源頁：卡片網格展示各數據源，支持測試連接、同步（含預演）、查看詳情。 */
-export default function DataSourcesPage() {
+export default function DataSourcesPage({ canConfigure }: { canConfigure: boolean }) {
   const { message, modal } = App.useApp();
   const list = useQuery(() => api.get<DataSource[]>("/datasources"), []);
   const [detail, setDetail] = useState<DataSource>();
-  const [creating, setCreating] = useState(false);
+  const [editor, setEditor] = useState<DataSource | null>();
   const [busy, setBusy] = useState<string>();
 
   /** 測試連通性並以對話框展示結果。 */
@@ -314,7 +187,8 @@ export default function DataSourcesPage() {
     setBusy(`test-${s.code}`);
     try {
       const r = await api.post<{ ok: boolean; info: Record<string, unknown>; error: string | null }>(`/datasources/${s.code}:test`);
-      if (r.ok) modal.success({ title: "連接成功", content: <pre className="mono">{JSON.stringify(r.info, null, 2)}</pre> });
+      if (r.ok && Array.isArray(s.config.endpoints)) modal.success({title: "設定驗證成功", content: `已驗證 ${r.info.operations} 個接口定義${s.config.auth ? "與取證流程" : ""}。`});
+      else if (r.ok) modal.success({ title: "連接成功", content: <pre className="mono">{JSON.stringify(r.info, null, 2)}</pre> });
       else modal.error({ title: "連接失敗", content: r.error });
     } catch (e) {
       message.error(errorText(e));
@@ -345,9 +219,9 @@ export default function DataSourcesPage() {
     <div className="page">
       <PageHeader
         title="數據源"
-        desc="接入 SQL 數據庫與 OpenAPI 接口，同步表結構 / 接口定義，作為術語綁定的物理目標"
-        extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+        desc="配置用於獲取數據的 SQL 數據庫與 API 接口，同步表結構與接口字段供術語綁定"
+        extra={canConfigure &&
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditor(null)}>
             新建數據源
           </Button>
         }
@@ -363,10 +237,13 @@ export default function DataSourcesPage() {
                 {s.name}
               </Space>
             }
-            extra={<SyncTag status={s.last_sync_status} />}
+            extra={<Space size={4}>
+              <SyncTag status={s.last_sync_status} />
+              {canConfigure && <Button type="text" icon={<EditOutlined />} aria-label={`編輯 ${s.name}`} onClick={() => setEditor(s)} />}
+            </Space>}
             actions={[
               <Button key="t" type="text" loading={busy === `test-${s.code}`} onClick={() => test(s)}>
-                測試連接
+                {Array.isArray(s.config.endpoints) ? "驗證設定" : "測試連接"}
               </Button>,
               <Button key="d" type="text" onClick={() => sync(s, true)}>
                 預演
@@ -383,11 +260,18 @@ export default function DataSourcesPage() {
               <dt>編碼</dt>
               <dd className="mono">{s.code}</dd>
               <dt>類型</dt>
-              <dd>{s.kind === "sql" ? "數據庫" : "OpenAPI"}</dd>
+              <dd>{s.kind === "sql" ? String(s.config.driver ?? "SQL").toUpperCase() : Array.isArray(s.config.endpoints) ? `手動接口（${s.config.endpoints.length}）` : "OpenAPI"}</dd>
+              <dt>{s.kind === "sql" ? "主機" : "Base URL"}</dt>
+              <dd className="mono">{s.kind === "sql" ? String(s.config.host ?? "由連線 URL 提供") : String(s.config.base_url ?? "沿用規格文件")}</dd>
               <dt>數據集</dt>
               <dd>{s.dataset_count}</dd>
-              <dt>憑據</dt>
-              <dd className="mono">{s.credential_ref ?? "—"}</dd>
+              {s.kind === "openapi" && s.config.headers && typeof s.config.headers === "object" ? <>
+                <dt>請求標頭</dt><dd className="mono">{Object.keys(s.config.headers).join("、") || "—"}</dd>
+              </> : null}
+              {s.kind === "openapi" && !!s.config.auth && <><dt>認證方式</dt><dd>先取得憑證</dd></>}
+              {(s.kind === "sql" || s.credential_ref) && <>
+                <dt>憑據引用</dt><dd className="mono">{String(s.config.password_ref ?? s.credential_ref ?? "—")}</dd>
+              </>}
               <dt>定時同步</dt>
               <dd>{s.sync_interval_minutes ? `每 ${s.sync_interval_minutes} 分鐘` : "手動"}</dd>
               <dt>上次同步</dt>
@@ -397,14 +281,10 @@ export default function DataSourcesPage() {
         ))}
       </div>
       <SourceDrawer source={detail} onClose={() => setDetail(undefined)} />
-      <CreateSourceModal
-        open={creating}
-        onClose={() => setCreating(false)}
-        onCreated={() => {
-          setCreating(false);
-          list.reload();
-        }}
-      />
+      {editor !== undefined && <SourceForm source={editor ?? undefined} onClose={() => setEditor(undefined)} onSaved={() => {
+        setEditor(undefined);
+        list.reload();
+      }} />}
     </div>
   );
 }

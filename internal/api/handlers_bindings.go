@@ -100,9 +100,13 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) {
 		SetDescription: b.has("description"), Description: b.str("description", false, true, 0, 0),
 		SetDomain: b.has("domain"), Domain: b.str("domain", false, true, 0, 0),
 		SetConfig: b.has("config"), Config: b.object("config", false),
+		ConfigPatch:   b.object("config_patch", false),
 		SetCredential: b.has("credential_ref"), CredentialRef: b.str("credential_ref", false, true, 0, 0),
 		SetStatus: b.has("status"), Status: b.enum("status", false, domain.ActiveState),
 		SetInterval: b.has("sync_interval_minutes"),
+	}
+	if in.SetConfig && in.ConfigPatch != nil {
+		b.fail("config_patch", "config 與 config_patch 請擇一提供")
 	}
 	if v := b.integer("sync_interval_minutes", false, true); v != nil {
 		if *v < 5 {

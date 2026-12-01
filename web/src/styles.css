@@ -224,3 +224,42 @@ body,
   flex-wrap: wrap;
   font-size: 12.5px;
 }
+
+/* 連線表單依可用寬度排列欄位，窄版自動改為單欄。 */
+.source-form { padding: 4px 4px 0; }
+.source-form .ant-form-item { margin-bottom: var(--gap); }
+.source-form .ant-input-number { width: 100%; }
+.source-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  column-gap: var(--gap);
+}
+.source-form-grid > * { min-width: 0; }
+
+/* 一列 Header 有兩個同高的輸入框與移除按鈕，錯誤提示在各自欄位下方展開。 */
+.source-header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+.source-header-row .ant-form-item { margin-bottom: 8px; }
+
+/* 以完整分組編輯每個業務接口，參數與回應依可用寬度折行。 */
+.endpoint-list { display: grid; gap: var(--gap); margin-bottom: var(--gap); }
+.endpoint-editor { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--pad); background: var(--surface); }
+.endpoint-title, .endpoint-remove-line { display: flex; justify-content: space-between; align-items: center; gap: var(--gap); }
+.endpoint-title { margin-bottom: var(--gap); min-height: 32px; }
+.endpoint-title h4 { margin: 0; font-size: 15px; }
+.endpoint-details { border-top: 1px solid var(--border); padding-top: 12px; }
+.endpoint-details summary { color: var(--text-2); cursor: pointer; font-weight: 600; }
+.endpoint-details[open] summary { margin-bottom: var(--gap); }
+.endpoint-param { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px),1fr)); gap: 8px; align-items: start; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.endpoint-param .ant-form-item { margin-bottom: 8px; }
+.endpoint-param > .ant-btn { justify-self: end; }
+.endpoint-subrow { background: var(--bg); border-radius: 8px; padding: var(--gap); margin-bottom: var(--gap); }
+.endpoint-remove-line .ant-form-item { flex: 1; }
+@media (max-width: 540px) {
+  .endpoint-editor { padding: var(--gap); }
+  .source-form .ant-radio-group { display: flex; flex-wrap: wrap; gap: 4px 0; }
+}

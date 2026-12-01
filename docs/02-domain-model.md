@@ -45,7 +45,7 @@ erDiagram
 
 ## 3. 表結構（PostgreSQL，核心字段）
 
-> 以下為設計稿；落地版本以 `service/migrations/versions/0001_initial.py` 為準。與設計稿的差異：
+> 以下為設計稿；落地版本以 `internal/store/migrations/0001_initial.sql` 為準。與設計稿的差異：
 > 主題域 `path` 用 `VARCHAR + text_pattern_ops` 前綴索引代替 `ltree`（免裝擴展）；`filter`、`values` 是 SQL 保留字，
 > 列名改為 `filter_expr`、`match_values`（API 字段名不變）；`alias_binding` 唯一約束使用 `NULLS NOT DISTINCT`（PG15+）。
 

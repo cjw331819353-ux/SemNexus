@@ -49,7 +49,9 @@ const bindingTarget = `jsonb_build_object('dataset', q.name, 'dataset_ref', conc
 	'data_source', src.code, 'dataset_kind', d.kind, 'field', f.name, 'location', f.location,
 	'json_path', f.json_path, 'data_type', f.data_type,
 	'api', CASE WHEN d.kind = 'api' THEN jsonb_strip_nulls(jsonb_build_object('method', nullif(d.props->>'method', ''),
-		'path', nullif(d.props->>'path', ''), 'base_url', nullif(d.props->>'base_url', ''))) END)`
+		'path', nullif(d.props->>'path', ''), 'base_url', nullif(d.props->>'base_url', ''), 'auth', d.props->'auth',
+		'auth_mode', d.props->'auth_mode',
+		'request_content_type', d.props->'request_content_type', 'response_types', d.props->'response_types')) END)`
 
 const bindingJoins = ` JOIN dataset_field f ON f.id = b.field_id JOIN dataset d ON d.id = f.dataset_id
 	LEFT JOIN data_source src ON src.id = d.data_source_id

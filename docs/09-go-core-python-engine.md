@@ -3,7 +3,7 @@
 > 決策（2026-12-01）：**以 Go 作為平台核心後端，以 Python 作為 AI 與智能語義計算的擴展語言。**
 > 本文定義兩者的邊界、通信契約、目錄結構與遷移步驟。對外契約（REST `/api/v1`、MCP 工具、管理端）在遷移中**保持不變**。
 >
-> **M0 至 M3 已完成。** 管理接口、語義查詢、詞典快照、索引 worker 與數據綁定層（MySQL / StarRocks / Oracle / OpenAPI）已切換至 Go，網關把 `/api/v1` 全部送到 Go。M3 交付見第 13 節。下一階段 M4 遷移 MCP 並下線 Python service。
+> **M0 至 M4 已全部完成。** Go 承載 REST、管理端鑑權、數據綁定層、索引、同步、數據庫遷移與 MCP；Python 只剩 `engine/`（無狀態 gRPC 語義引擎），`service/` 與 `mcp/` 已刪除。M4 交付見第 14 節。
 
 ## 1. 為什麼這樣分
 
@@ -142,26 +142,24 @@ SemNexus/
 ├── cmd/
 │   ├── semnexus-core/          # REST + 內部詞典快照
 │   ├── semnexus-worker/        # outbox 索引
-│   ├── semnexus-mcp/           # M4 規劃的 Go MCP
+│   ├── semnexus-mcp/           # Go MCP（M4）：stdio / streamable-http
 │   └── semnexus-sync/          # 數據源同步 CLI / 常駐排程（M3）
 ├── internal/
 │   ├── api/                    # 路由、中間件（鑑權、審計、Problem Details）
 │   ├── app/                    # 用例：domain / term / binding / datasource / manifest / search / normalize
 │   ├── domain/                 # 實體、狀態機、錯誤
-│   ├── store/                  # pgx 連接池、事務、詞典快照
+│   ├── store/                  # pgx 連接池、事務、詞典快照、遷移（migrations/*.sql）
 │   ├── indexer/                # 版本發布、搜尋文件重建與事件確認
 │   ├── retrieval/              # BM25 / 向量 SQL、RRF、校準
 │   ├── connectors/             # MySQL / StarRocks / Oracle / OpenAPI 連接器（M3）
 │   ├── engine/                 # gRPC 客戶端、降級
-│   └── mcp/                    # M4 規劃的工具、資源、prompts 與指南
+│   └── mcp/                    # 工具、資源、prompts 與指南（M4）
 ├── proto/semnexus_proto/engine/v1/   # gRPC 契約（Go / Python 共用）
 ├── engine/                     # Python 智能引擎（uv 項目）
 │   └── semnexus_engine/        # nlp / normalize / embedding / rerank / grpc server
 ├── gen/                        # Go gRPC 生成代碼
-├── service/migrations/         # 現行 Alembic 遷移 0001–0003
-├── migrations/                 # 後續規劃的 Go 遷移位置
 ├── web/  skills/  docs/  deploy/  scripts/
-└── tests/                      # contract/ 黑盒契約、acceptance/ 排序比對與停機演練
+└── tests/                      # contract/ 黑盒契約、acceptance/ 帳號與 OIDC 驗收
 ```
 
 ## 6. Go 技術選型
@@ -187,7 +185,7 @@ SemNexus/
 | **M1 Go 骨架 + 管理類接口** ✅ | 業務域 / 主題域 / 術語 / 別名 / 審核 / 建議 / 反饋；鑑權、審計、outbox | 這些路徑的契約測試在 Go 版上全綠，nginx 切流 |
 | **M2 檢索與歸一化** ✅ | Go 檢索 SQL + RRF + 校準；normalize / search / resolve 編排；worker 索引 | 契約測試全綠；評測集 Recall@5 / Top-1 與 Python 版持平（±1%） |
 | **M3 數據綁定層** ✅ | 數據源、連接器（MySQL / StarRocks / Oracle / OpenAPI）、同步、清單導入、健康檢查 | ✅ 契約測試在 MySQL、Oracle、StarRocks 數倉上全綠，網關 `/api/v1` 全量切到 Go |
-| **M4 MCP + 下線 Python service** | Go MCP（指南內容原樣遷移，`test_guides` 契約改寫為 Go 測試）；刪除 `service/` 與 `mcp/` 的 Python 實現 | MCP 契約測試全綠；只剩 `engine/` 是 Python |
+| **M4 MCP + 下線 Python service** ✅ | Go MCP（指南內容原樣遷移，`test_guides` 契約改寫為 Go 測試）；刪除 `service/` 與 `mcp/` 的 Python 實現 | MCP 契約測試全綠；只剩 `engine/` 是 Python |
 
 ## 8. 風險與應對
 
@@ -255,3 +253,20 @@ SemNexus/
 - `make contract`：13 項契約測試經網關全綠，數據綁定用例使用 MySQL 數倉（`CONTRACT_WAREHOUSE=mysql`，默認）。
 - `make contract CONTRACT_WAREHOUSE=oracle`：同一套用例在 Oracle Free 23（`gvenzl/oracle-free:23-slim`）上全綠，標識符按 Oracle 規則大寫。
 - `make contract CONTRACT_WAREHOUSE=starrocks`：數據綁定用例在 StarRocks 3.3（`starrocks/allin1-ubuntu:3.3-latest`）上全綠，使用主鍵表，刪列 / 加列等待異步 schema change 完成。
+
+## 14. M4 交付物與驗收
+
+| 內容 | 位置與行為 |
+|------|------------|
+| Go MCP | `cmd/semnexus-mcp` + `internal/mcp`：11 個工具、3 個資源、6 個 prompts 與 server instructions，工具名、參數 schema、描述、返回裁剪與錯誤提示與 Python 版一致；指南原樣遷移到 `internal/mcp/guides/*.md`（`go:embed`），渲染結果與 Python 逐字比對一致。`test_server.py` / `test_guides.py` 改寫為 `internal/mcp/mcp_test.go`（內存傳輸 + 假後端，12 個用例）。Compose 的 `mcp` 服務、`make mcp-stdio`、插件 `.mcp.json` 使用 Go 二進制。 |
+| 數據庫遷移 | `cmd/semnexus-migrate` + `internal/store/migrate.go`：Alembic 0001～0004 以 offline 模式導出為 `internal/store/migrations/*.sql`（`{{EMBEDDING_DIM}}` 運行時替換），每個文件一個事務，記錄在 `schema_migrations`，advisory lock 防並發。在 Alembic 管理的舊庫上首次運行時按 `alembic_version` 登記已執行版本，不重複執行。Compose 新增一次性服務 `migrate`，core / worker / sync 在其成功後啟動。 |
+| API 文檔 | `/openapi.json` 為 Python 下線前導出的 REST 契約快照（嵌入 Go 核心），`/docs` 用 Swagger UI 渲染（靜態資源取自公共 CDN）。 |
+| 下線 | 刪除 `service/`、`mcp/`；網關只剩 Go 上游；Python 鏡像只承載引擎，同時用於 Python 測試、lint 與演示數據腳本；`make eval` / `verify-m2`（Python 基線比對）退役，腳本保留在 git 歷史。 |
+
+驗收：
+
+- 遷移等價：空庫上 Alembic 與 `semnexus-migrate` 生成的 schema 經 `pg_dump -s` 比對完全一致；Alembic 管理的舊庫（含開發環境）被正確接管，重複執行無操作。
+- `make go-check`、`make lint`（import-linter 3 條約束）、`make test`（引擎 26 項）通過。
+- `make contract`：17 項契約測試在只有 Go 核心的環境中全綠（遷移由 `migrate` 執行）。
+- `make auth-check`：本地帳號、會話、角色、CSRF、API 客戶端、OIDC 全流程與管理員恢復全部通過。
+- 開發環境升級後 `make seed`、`/docs`、`/openapi.json` 與 Go MCP 經 streamable-http 的端到端調用正常。

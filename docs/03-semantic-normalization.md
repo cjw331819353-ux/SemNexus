@@ -72,7 +72,7 @@ flowchart LR
 - 時間表達式：本月 / 上個月 / 上季度 / 近 7 天 / 財年 Q3 → 標準時間範圍（支持按業務域配置財年起始月）。
 - 數值與單位：「3 個 w」「1.2 億」→ 數值。
 - 代碼模式：SKU 編號、訂單號等正則。
-- 規則以配置文件（YAML）存放於 `service/semnexus/normalize/rules/`，可按業務域覆蓋。
+- 規則實現於引擎 `engine/semnexus_engine/normalize/rules.py`，可按業務域覆蓋。
 
 ### 步驟 3 · 詞典最長匹配（核心、確定性）
 - 啟動時把所有 `published` 的 `alias.text_norm` 與 `term.name` 構建為 **Aho-Corasick 自動機**（`pyahocorasick`），常駐內存。

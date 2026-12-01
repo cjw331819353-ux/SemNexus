@@ -1,11 +1,12 @@
 .DEFAULT_GOAL := help
 # Compose 以 deploy 為專案目錄；明確載入與 .env.example 同層的部署設定。
 COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f deploy/docker-compose.yml
-RUN_IN := $(COMPOSE) run --rm --no-deps -v $(CURDIR):/app service
+# Python 工具（測試、lint、proto、演示數據）在語義引擎鏡像中運行
+RUN_IN := $(COMPOSE) run --rm --no-deps -v $(CURDIR):/app engine
 
 WEB_NODE := docker run --rm -v $(CURDIR)/web:/web -w /web node:22-bookworm-slim
 
-.PHONY: go-gen go-check proto contract eval verify-m2 web-dev web-check help up down logs migrate seed test lint lock plugin mcp-stdio dev
+.PHONY: go-gen go-check proto contract web-dev web-check help up down logs migrate seed test lint lock plugin mcp-stdio
 
 .PHONY: admin-invite admin-reset auth-check
 
@@ -18,57 +19,47 @@ admin-reset:
 	@$(COMPOSE) exec -T core semnexus-admin-invite -recover
 
 help:
-	@echo "make up               啟動全部服務（postgres / engine / service / worker / sync / core / gateway / web）"
+	@echo "make up               啟動全部服務（postgres / warehouse / migrate / engine / core / worker / sync / gateway / web）"
 	@echo "make seed             寫入演示數據"
 	@echo "make admin-invite     產生首名管理員 admin 的設定密碼連結（24 小時有效）"
 	@echo "make admin-reset      替既有本地管理員 admin 換發密碼連結"
-	@echo "make test             單元測試：service / mcp / engine（容器內）"
+	@echo "make test             Python 引擎單元測試（Go 用 make go-check）"
 	@echo "make lint             ruff + import-linter"
 	@echo "make lock             生成 / 更新 uv.lock"
 	@echo "make plugin           打包 Agent 插件到 dist/semnexus-plugin"
-	@echo "make dev              本機 uv 啟動 API（需本機安裝 uv）"
 	@echo "make proto            從 proto/ 重新生成 Python gRPC 代碼（Go 用 make go-gen）"
 	@echo "make go-gen           從 engine.proto 重新生成 Go gRPC 代碼"
 	@echo "make go-check         Go 核心：gofmt + vet + 單元測試"
 	@echo "make contract         驗收網關；CONTRACT_WAREHOUSE=oracle|starrocks 換測試數倉（默認 mysql）"
-	@echo "make eval             比對兩套索引及搜尋的 Recall@5、Top-1"
-	@echo "make verify-m2        評測並演練引擎停機與恢復"
+	@echo "make migrate          執行平台庫遷移（Go，semnexus-migrate）"
 	@echo "make auth-check       驗證管理端帳號、權限與 OIDC 完整流程"
 	@echo "make web-dev          前端熱更新開發 http://localhost:5173"
 	@echo "make web-check        前端類型檢查 + 構建"
 
 up:
-	$(COMPOSE) up -d --build postgres warehouse engine service worker sync core gateway web
+	$(COMPOSE) up -d --build postgres warehouse migrate engine worker sync core gateway web
 	$(COMPOSE) exec -T gateway nginx -s reload
 
 down:
 	$(COMPOSE) down
 
 logs:
-	$(COMPOSE) logs -f gateway core engine service worker sync
+	$(COMPOSE) logs -f gateway core engine worker sync
 
 migrate:
-	$(COMPOSE) run --rm service sh -c "cd service && alembic upgrade head"
+	$(COMPOSE) run --rm migrate
 
 seed:
 	@SEMNEXUS_API_KEY="$${SEMNEXUS_SEED_API_KEY:-dev-admin-key}" $(COMPOSE) run --rm -e SEMNEXUS_BASE_URL=http://gateway/api/v1 -e SEMNEXUS_API_KEY \
-		service python scripts/seed_demo.py
+		engine python scripts/seed_demo.py
 
 test:
-	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && pytest service/tests mcp/tests engine/tests"
+	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && pytest engine/tests"
 
-# 黑盒 HTTP 契約測試：起一套獨立的臨時環境（postgres + engine + service），跑完即銷毀
-# 默認經平台網關，CONTRACT_TARGET=python 啟用 Python 的同步索引以獨立驗收基線。
-CONTRACT_TARGET ?= gateway
-ifeq ($(CONTRACT_TARGET),gateway)
-CONTRACT_SERVICES := postgres engine service worker core gateway
+# 黑盒 HTTP 契約測試：起一套獨立的臨時環境（postgres + 遷移 + engine + Go 核心 + 網關），跑完即銷毀
+CONTRACT_SERVICES := postgres engine worker core gateway
 CONTRACT_BASE := http://gateway
 CONTRACT_INTERNAL := http://core:8080
-else
-CONTRACT_SERVICES := postgres engine service
-CONTRACT_BASE := http://service:8000
-CONTRACT_INTERNAL := http://service:8000
-endif
 # 數據綁定用例的測試數倉：mysql（默認）| oracle | starrocks
 CONTRACT_WAREHOUSE ?= mysql
 ifeq ($(CONTRACT_WAREHOUSE),oracle)
@@ -81,7 +72,7 @@ else
 CONTRACT_WH_SERVICE := warehouse
 CONTRACT_WH_URL := mysql://root:semnexus@warehouse:3306/
 endif
-CT := COMPOSE_PROFILES=$(CONTRACT_WAREHOUSE) SEMNEXUS_CONTRACT_WH_URL=$(CONTRACT_WH_URL) SEMNEXUS_CONTRACT_LEXICON_URL=$(CONTRACT_INTERNAL) SEMNEXUS_CONTRACT_PYTHON_SYNC=$(if $(filter python,$(CONTRACT_TARGET)),true,false) docker compose -p semnexus-contract -f deploy/docker-compose.yml -f deploy/docker-compose.contract.yml
+CT := COMPOSE_PROFILES=$(CONTRACT_WAREHOUSE) SEMNEXUS_CONTRACT_WH_URL=$(CONTRACT_WH_URL) SEMNEXUS_CONTRACT_LEXICON_URL=$(CONTRACT_INTERNAL) docker compose -p semnexus-contract -f deploy/docker-compose.yml -f deploy/docker-compose.contract.yml
 
 contract:
 	$(CT) up -d --build --wait $(CONTRACT_SERVICES) $(CONTRACT_WH_SERVICE)
@@ -90,7 +81,7 @@ contract:
 		-e SEMNEXUS_CONTRACT_WAREHOUSE_URL=$(CONTRACT_WH_URL) \
 		-e SEMNEXUS_CONTRACT_INTERNAL_TOKEN=dev-internal-token \
 		-e SEMNEXUS_CONTRACT_INTERNAL_URL=$(CONTRACT_INTERNAL) \
-			service sh -c "uv sync --all-packages --frozen -q && pytest tests/contract $(PYTEST_ARGS)"; \
+			engine sh -c "uv sync --all-packages --frozen -q && pytest tests/contract $(PYTEST_ARGS)"; \
 	rc=$$?; $(CT) down -v; exit $$rc
 
 lint:
@@ -106,11 +97,11 @@ plugin:
 	find dist/semnexus-plugin \( -name .DS_Store -o -name __pycache__ \) -prune -exec rm -rf {} +
 	@echo "插件已生成：dist/semnexus-plugin"
 
+# 本機以 stdio 方式運行 Go MCP（連宿主機網關），調試 Agent 接入用
 mcp-stdio:
-	uv run semnexus-mcp --transport stdio
-
-dev:
-	cd service && uv run alembic upgrade head && uv run semnexus-api --reload
+	docker run --rm -i -e SEMNEXUS_BASE_URL=$${SEMNEXUS_BASE_URL:-http://host.docker.internal:8000/api/v1} \
+		-e SEMNEXUS_API_KEY=$${SEMNEXUS_API_KEY:-dev-reader-key} -e SEMNEXUS_DEFAULT_DOMAIN \
+		--entrypoint semnexus-mcp semnexus-core:dev
 
 web-dev:
 	$(COMPOSE) --profile dev up web-dev
@@ -139,7 +130,3 @@ go-gen:
 # 格式、靜態檢查、單元測試
 go-check:
 	$(GO) sh -c 'test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }; go vet ./cmd/... ./internal/... ./gen/... && go test ./cmd/... ./internal/... ./gen/...'
-
-# 同一組演示資料分別用 Python 與 Go 索引；完整驗收另測實際引擎停機。
-eval verify-m2:
-	sh tests/acceptance/verify_m2.sh $@

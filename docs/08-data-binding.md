@@ -6,7 +6,7 @@
 flowchart LR
     subgraph Phys[物理數據源]
         DB[(數據庫<br/>MySQL / StarRocks / Oracle)]
-        OA[OpenAPI 3 文檔<br/>內聯或 URL]
+        OA[手動接口或 OpenAPI 3 文件]
     end
     subgraph Bind[數據綁定層]
         DS[data_source<br/>配置 + 憑據引用]
@@ -16,7 +16,7 @@ flowchart LR
     end
     subgraph Meta[元數據]
         D[dataset<br/>table / view / api]
-        F[dataset_field<br/>column / query / path / header / body / response]
+        F[dataset_field<br/>column / query / path / header / cookie / body / response]
     end
     T[term 標準術語]
     DB --> CN
@@ -33,7 +33,7 @@ flowchart LR
 | **API 也是數據集** | 每個 OpenAPI operation 是一個 `kind=api` 的 dataset（`props` 存 method / path / base_url）；參數和響應字段是它的 field，用 `location` 區分。術語綁定因此對錶和 API 一視同仁，不需要另一套模型。 |
 | **字段命名** | 表：列名。API：`<location>.<路徑>`，如 `query.customer_level`、`body.filters.level`、`response.data.items[].gmv`，`json_path` 給出 `$.data.items[*].gmv`。 |
 | **全局引用** | `source:schema.table`（表）、`source:operationId`（API）。跨數據源同名表靠 source 前綴區分，不唯一時報錯並列出候選。 |
-| **憑據只存引用** | `credential_ref = env:VAR`，運行時才解析；config 頂層出現 password / token / secret 等鍵直接拒絕；錯誤信息與同步記錄統一脫敏（URL 中的密碼、憑據值）。 |
+| **憑據只存引用** | SQL 密碼使用 `config.password_ref`，驗證用 Header 的值使用 `env:VAR`。完整 SQL URL 與 Bearer Token 也可透過 `credential_ref` 引用。測試及同步時從執行進程讀取，錯誤與同步記錄會遮蔽憑據值。 |
 | **同步不刪除** | 源中消失的表 / 接口 / 字段標記 `sync_state=missing`，綁定保留以便修復；但 `missing` 字段上的綁定**不再對外提供**（normalize / search / lookup 都排除），並在同步結果和健康檢查裡列出。恢復後自動重新生效。 |
 | **映射即代碼** | 術語 → 字段的映射用 YAML 清單維護，可放進 Git 評審；導入冪等、原子，支持 dry-run 供 CI 校驗。 |
 
@@ -52,7 +52,13 @@ dataset_field + location, json_path, required, ordinal, props JSONB(primary_key/
 
 ### SQL（`internal/connectors/sql.go`、`mysql.go`、`oracle.go`）
 
-數據綁定層只支持三種數據庫與 OpenAPI。`kind` 仍是 `sql`，具體方言由 `credential_ref` 指向的連接 URL 的 scheme 決定：
+SQL 數據源的 `kind` 為 `sql`。在管理端的「連線欄位」選擇資料庫類型，填入主機、使用者名稱與所需的連線參數。以下是 Oracle 數據源的 `config` 範例。
+
+```json
+{"driver":"oracle","host":"ora.internal","port":1521,"database":"FREEPDB1","schema":"SALES","username":"report_reader","password_ref":"env:SALES_DB_PASSWORD"}
+```
+
+Oracle 的 `database` 填服務名，`schema` 填要讀取的 owner。多個 Schema 可用 `schemas` 陣列。埠號留空時使用下表的預設值。完整連線字串模式仍使用頂層 `credential_ref`，可指定驅動查詢參數。
 
 | 數據庫 | 連接 URL | 默認端口 | 元數據來源 | schema 含義 |
 |--------|----------|---------|-----------|-------------|
@@ -62,13 +68,67 @@ dataset_field + location, json_path, required, ordinal, props JSONB(primary_key/
 
 - 讀取表 / 視圖 → 列（類型、可空、默認值、註釋）、主鍵、表註釋；不讀業務數據，只讀賬號即可（MySQL 給 `SELECT`，Oracle 能看到 `ALL_*` 中的目標對象即可）。
 - 兼容 SQLAlchemy 風格的 `mysql+pymysql://`、`oracle+oracledb://`；PostgreSQL 等其他 scheme 直接拒絕（「SQL 數據源只支持 Oracle / MySQL / StarRocks」）。
-- 未指定 `config.schemas` 時讀取 URL 中的默認庫（Oracle 為登錄用戶）；MySQL / StarRocks 的 URL 也沒有庫名時報錯，提示在 `config.schemas` 中列出。
+- 省略 `schema` 與 `schemas` 時，MySQL / StarRocks 讀取連線選定的資料庫，Oracle 讀取登入使用者的 Schema。
 - Oracle 未加引號的標識符是大寫，同步後的表名 / 列名也是大寫（如 `DW.ORDERS.AMOUNT`），映射清單需按此書寫；`include` / `exclude` 不區分大小寫。
 - 連接超時 15 秒，整次讀取上限 5 分鐘。
 - config：`schemas`、`include` / `exclude`（通配）、`include_views`（默認 true）、`max_tables`（默認 2000，超出報錯）。
 
-### OpenAPI（`internal/connectors/openapi.go`）
-- 支持 3.0 / 3.1；Swagger 2.0 需先轉換。文檔來源：`config.spec`（內聯）或 `config.spec_url`（`credential_ref` 可提供拉取用的 Bearer Token）。
+### 手動配置取數接口
+
+管理員在「數據源 → 新建數據源 → API 接口」選擇「手動配置」，填入共用 Base URL，再為每個取數接口選擇 HTTP 方法、填寫路徑與識別碼。識別碼用於同步與術語綁定，日後調整方法或路徑時可沿用。
+
+| 欄位 | 可設定的內容 |
+|------|------|
+| HTTP 方法 | GET、POST、PUT、PATCH、DELETE、HEAD、OPTIONS |
+| 路徑與參數 | 路徑以 `/` 開頭，接在 Base URL 的路徑之後。用 `{id}` 宣告必填路徑參數，預設為字串。可設定 path、query、header、cookie 各位置的型別與必要性 |
+| 請求主體 | 可選 JSON、URL 編碼表單、multipart、文字、二進位或自訂媒體類型。可填寫 JSON Schema 展開字段。GET 與 HEAD 使用參數傳值 |
+| 回應 | 可登錄多個狀態碼與媒體類型。同步會展開優先成功回應的字段，依明確的 2xx 狀態碼、2XX、default 的順序選取。可只登記 204 等無主體的狀態 |
+| 接口認證 | 每個接口可沿用來源認證或設為公開。對應 OpenAPI 的 operation `security: []` |
+
+REST 建立數據源時沿用 `kind: "openapi"`，手動定義寫入 `config.endpoints`。以下設定讓同一來源同時提供詳情與搜尋。
+
+```json
+{
+  "base_url": "https://api.example.com/v1",
+  "headers": {"X-Tenant": "sales"},
+  "endpoints": [
+    {"operation_id": "getOrder", "method": "GET", "path": "/orders/{id}"},
+    {
+      "operation_id": "searchOrders", "method": "POST", "path": "/orders/search",
+      "parameters": [{"name": "page", "in": "query", "type": "integer"}],
+      "request": {"content_type": "application/json", "schema": {"type": "object", "properties": {"status": {"type": "string"}}}},
+      "responses": [{"status": "200", "content_type": "application/json", "schema": {"type": "object", "properties": {"total": {"type": "integer"}}}}, {"status": "204"}]
+    }
+  ]
+}
+```
+
+「驗證設定」會檢查接口定義，若有先取證設定，也會向取證端點驗證。同步將接口與字段寫入字典，供客戶端依方法、路徑與參數獲取數據。舊版已配置用途的來源可直接編輯與同步。
+
+### 先取得憑證
+
+在「認證方式」選擇「先取得憑證」。例如 OAuth client credentials 可以用以下 `config.auth` 取得 Token。請將範例中的環境變數配置於實際執行取證的服務。
+
+```json
+{
+  "type": "token_request",
+  "url": "https://login.example.com/oauth/token",
+  "method": "POST",
+  "format": "form",
+  "params": {"grant_type": "client_credentials", "client_id": "sales-reader", "client_secret": "env:SALES_CLIENT_SECRET"},
+  "token_path": "access_token",
+  "header": "Authorization",
+  "scheme": "Bearer",
+  "use_for_spec": true
+}
+```
+
+取證支援 GET 查詢參數、POST 表單及 POST JSON。可另設取證專用 `headers`。巢狀 JSON 回應可用 `data.tokens.0.value` 取值。若供應商要求 `X-Session` 直接傳送 Token，可將 `header` 設為 `X-Session`，並將 `scheme` 設為空字串。從網址匯入受保護的規格時，啟用 `use_for_spec` 會在每次下載前取得新憑證。元數據中的 `props.auth` 提供呼叫方式，憑證值只在請求期間使用。
+
+### 從 OpenAPI 文件匯入
+
+- 支持 OpenAPI 3.0 / 3.1。可使用內聯 `spec`、完整 `spec_url`，或以 `base_url` 搭配文件路徑。以 `https://api.example.com/v1` 為例，`spec_url: "schema.json"` 讀取 `/v1/schema.json`，`"/schema.json"` 從站點根目錄讀取，留空則讀取 `/v1/openapi.json`。
+- `base_url` 同時指定同步後接口的基底網址，省略時沿用文件的 `servers[0].url`。`headers` 用於讀取規格文件，例如 `{"Accept":"application/json","X-API-Key":"env:SALES_KEY"}`。使用 `Authorization` 時，引用值須包含完整驗證方式（例如 `Bearer …`），也可單獨以既有的 `credential_ref` 引用 Token。轉向其他來源時會移除自訂 Header。
 - 解析：path 級 + operation 級參數（後者覆蓋）、本地 `$ref`（含循環保護）、`allOf` 合併、`oneOf/anyOf` 取首個分支、數組元素展開、3.1 的 type 數組。
 - config：`base_url`、`include_tags`、`include_paths`、`max_depth`（默認 6）。
 
@@ -142,6 +202,8 @@ MCP 側：
 | GET | `/datasources/{code}/health` | reader |
 | GET | `/datasets?source=&kind=`、`/datasets/{ref}?include_missing=` | reader |
 | POST | `/bindings:import?dry_run=` | writer |
+
+編輯數據源時，`PATCH /datasources/{code}` 的 `config_patch` 可更新個別頂層設定。例如 `{"config_patch":{"base_url":"https://api.example.com/v2","headers":null}}` 會更新 Base URL、清除文件請求標頭，並保留已儲存的內聯規格。既有的 `config` 參數仍表示替換整份設定。
 
 ## 8. 後續
 

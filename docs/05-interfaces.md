@@ -8,7 +8,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
         └─ Service  全部業務邏輯、權限、審計（REST）
 ```
 
-- **怎麼調、怎麼用、怎麼傳參全部定義在 MCP**（`mcp/semnexus_mcp/guides.py` + 工具描述），Skill 不重複任何參數或流程，兩邊不會不一致。
+- **怎麼調、怎麼用、怎麼傳參全部定義在 MCP**（`internal/mcp/guides/*.md` + 工具描述），Skill 不重複任何參數或流程，兩邊不會不一致。
 - **業務規則仍只在 Service**：MCP 可以編排多次調用、裁剪返回、給出處理建議，但不做歸一化 / 消歧 / 打分等業務判斷。
 - 非 Agent 的系統（BI、NL2SQL 引擎、搜索框）直接調 REST API。
 
@@ -56,19 +56,19 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 - 認證：`Authorization: Bearer <api_key | oauth_token>`；權限粒度 = 業務域 × {read, write, review}。
 - 每個服務類響應帶 `query_id`，用於反饋關聯與排障。
 - 錯誤格式統一 RFC 9457 Problem Details。
-- OpenAPI 自動生成，`mcp/` 與 SDK 基於它生成客戶端類型。
+- OpenAPI 契約由 Go 核心在 `/openapi.json` 提供（`/docs` 為 Swagger UI），SDK 據此生成客戶端類型。
 
 ---
 
-## 2. MCP Server（`mcp/`）—— 厚
+## 2. MCP Server（`cmd/semnexus-mcp`、`internal/mcp/`）—— 厚
 
-基於官方 `mcp` Python SDK（v2，MCPServer），支持兩種傳輸：
-- **stdio**：分發給個人 Agent（Claude Code / Claude Desktop 等），本地進程通過 HTTPS 調 service；
+Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個二進制，只通過公開 REST 訪問平台。支持兩種傳輸：
+- **stdio**：分發給個人 Agent（Claude Code / Claude Desktop 等），本地進程通過 HTTPS 調網關；
 - **Streamable HTTP**：作為遠程 MCP 服務部署，供平台級 Agent 接入。
 
 ### 2.1 用法指南：唯一事實來源
 
-`guides.py` 維護全部用法知識，按主題組織：
+`internal/mcp/guides/*.md` 維護全部用法知識（編譯時嵌入二進制），按主題組織：
 
 | topic | 內容 |
 |-------|------|
@@ -95,7 +95,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 
 | Tool | 讀/寫 | 說明 |
 |------|------|------|
-| `get_usage_guide` | 讀（本地） | 用法指南入口，不訪問 service |
+| `get_usage_guide` | 讀（本地） | 用法指南入口，不訪問後端 |
 | `list_domains` | 讀 | 業務域 + 主題域樹 |
 | `normalize_text` | 讀 | 黑話 → 標準術語 + 字段 / 值映射 + 時間範圍 + 待確認項 |
 | `search_terms` | 讀 | 混合檢索 |
@@ -158,7 +158,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 2. **指路**：說明能力由 `semnexus` MCP 提供，第一步調用 `get_usage_guide`，之後以 MCP 指南和工具描述為準；
 3. **兜底**：MCP 不可用時告訴用戶先接入，不要憑常識解釋內部術語。
 
-Skill **不包含**：工具參數、工作流步驟、SQL 約定、腳本、參考資料。`mcp/tests/test_guides.py` 用測試鎖定這一點：
+Skill **不包含**：工具參數、工作流步驟、SQL 約定、腳本、參考資料。`internal/mcp/mcp_test.go` 用測試鎖定這一點：
 
 - `skills/` 下只能有 `semnexus/SKILL.md` 一個文件；
 - SKILL.md 中引用的工具只能是 `get_usage_guide`；

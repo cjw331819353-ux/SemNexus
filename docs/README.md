@@ -13,7 +13,7 @@ SemNexus 是一個**企業語義中台**：把散落在業務人員口中的「�
 | 1 | 業務域 + 可擴展的主題域 | `業務域 (BusinessDomain)` 為一級固定分類；`主題域 (SubjectArea)` 掛在業務域下、支持多級樹、運行時增刪 | [02-domain-model](02-domain-model.md) |
 | 2 | 黑話 / 口語 → 正式名稱或數據集字段值 | 術語 (Term) + 別名 (Alias，帶域作用範圍) + 數據綁定 (FieldBinding / ValueMapping)；歸一化管線：預處理 → 詞典最長匹配 → 混合召回 → 消歧 → 輸出結構化結果 | [03-semantic-normalization](03-semantic-normalization.md) |
 | 3 | 語義檢索服務（混合檢索） | 詞典精確 + BM25（jieba 分詞）+ 向量（bge-m3）三路召回，RRF 融合，可選 Cross-Encoder 重排，按域過濾 | [04-hybrid-retrieval](04-hybrid-retrieval.md) |
-| 4 | skills + mcp + service 封裝與目錄 | Go 核心承載管理與語義查詢，Python service 提供數據綁定；`mcp/` 是厚的一層，定義工具及全部用法（工作流、參數、錯誤處理）；`skills/` 只有一個薄入口，指向 MCP 的 `get_usage_guide` | [05-interfaces](05-interfaces.md)、[06-project-structure](06-project-structure.md) |
+| 4 | skills + mcp + service 封裝與目錄 | Go 核心承載全部平台能力，Python 只作語義引擎；MCP（`internal/mcp`）是厚的一層，定義工具及全部用法（工作流、參數、錯誤處理）；`skills/` 只有一個薄入口，指向 MCP 的 `get_usage_guide` | [05-interfaces](05-interfaces.md)、[06-project-structure](06-project-structure.md) |
 
 ## 3. 核心結論（評估摘要）
 
@@ -27,7 +27,7 @@ SemNexus 是一個**企業語義中台**：把散落在業務人員口中的「�
 
 | 層 | 選型 | 理由 |
 |----|------|------|
-| 語言 / 框架 | Go 1.24 · chi · pgx，Python 3.12 · gRPC · FastAPI · Alembic | 中文 NLP / 向量生態最好；MCP 官方 Python SDK 成熟 |
+| 語言 / 框架 | Go 1.24 · chi · pgx · MCP Go SDK，Python 3.12 · gRPC（語義引擎） | Go 便於部署與長期維護；中文 NLP / 向量生態只有 Python 成熟 |
 | 存儲 | PostgreSQL 16 + pgvector + pg_trgm | 一個庫解決關係、全文、向量、模糊匹配，運維最簡 |
 | 中文處理 | jieba（加載術語詞典）· OpenCC（繁簡統一）· pypinyin（拼音容錯） | 輕量、可熱更新詞典 |
 | Embedding | BAAI/bge-m3（本地）或兼容 OpenAI 接口的 Embedding 服務 | 中英混合效果好，同時輸出 dense + sparse |

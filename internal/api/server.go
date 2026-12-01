@@ -123,6 +123,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	r.Get("/healthz", s.healthz)
 	r.Get("/internal/v1/lexicon", s.lexicon)
+	r.Get("/openapi.json", serveOpenAPI)
+	r.Get("/docs", serveDocs)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", s.authRoutes)

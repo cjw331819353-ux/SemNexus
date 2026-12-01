@@ -10,7 +10,7 @@ ct() {
 }
 
 trap 'ct down -v --remove-orphans' EXIT
-ct up -d --build --wait postgres engine service core gateway web oidc-fixture
+ct up -d --build --wait postgres engine core gateway web oidc-fixture
 ct exec -T core semnexus-admin-invite | ct exec -T oidc-fixture python tests/acceptance/check_accounts.py
 if ct exec -T core semnexus-admin-invite > /dev/null 2>&1; then
     echo "已設定管理員仍可重新初始化" >&2

@@ -71,7 +71,9 @@ export interface BindingTarget {
   location: string;
   json_path: string | null;
   data_type: string | null;
-  api: { method?: string; path?: string; base_url?: string } | null;
+  api: { method?: string; path?: string; base_url?: string; auth_mode?: "none"; request_content_type?: string; response_types?: Record<string,string>; auth?: {
+    type: "token_request"; url: string; method: string; format: string; token_path: string; header: string; scheme: string;
+  } } | null;
 }
 
 export interface FieldBinding extends BindingTarget {

@@ -130,8 +130,8 @@ class HybridSearcher:
 
 ## 5. 評測體系
 
-- **M2 回歸評測**　`make eval` 比對 Python 與 Go 各自重建的索引和查詢結果。演示標註見 `tests/acceptance/search_cases.json`，Recall@5 和 Top-1 各允許一個百分點差異。實測數據見 [09 第 12 節](09-go-core-python-engine.md)。
-- **試點標註規劃**　每個業務域整理 100~300 條真實查詢 → 期望術語（可多個），存於 `service/tests/eval/<domain>.jsonl`。
+- **M2 回歸評測（已完成並退役）**　遷移期間比對了 Python 與 Go 的索引和查詢結果，實測數據見 [09 第 12 節](09-go-core-python-engine.md)；Python 基線在 M4 下線後，評測腳本隨之移除（保留在 git 歷史）。
+- **試點標註規劃**　每個業務域整理 100~300 條真實查詢 → 期望術語（可多個），存於 `tests/eval/<domain>.jsonl`，經 REST 對 Go 核心評測。
 - **指標**：Recall@5、MRR@10、Top-1 準確率；歸一化另測實體級 Precision / Recall / F1 與「需確認比例」。
 - **後續試點流程**　按詞典、全文、向量及重排的組合比較各通道的貢獻，再將試點 Recall@5 的回歸門檻納入 CI。
 - **線上**：`query_log` + `feedback` 統計採納率，週報觀察未命中 Top 詞。

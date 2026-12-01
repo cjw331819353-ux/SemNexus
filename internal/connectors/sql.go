@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// SQL 數據源：credential_ref 解析出完整連接 URL，scheme 決定方言：
+// SQL 數據源使用分欄連線設定，或從 credential_ref 解析完整連接 URL：
 //
 //	mysql://user:pwd@host:3306/db           MySQL（亦接受 mysql+pymysql:// 等 SQLAlchemy 寫法）
 //	starrocks://user:pwd@fe-host:9030/db    StarRocks（MySQL 協議，FE 查詢端口）
@@ -31,8 +31,12 @@ type sqlOptions struct {
 
 // parseSQLOptions 從數據源 config 讀取過濾選項。
 func parseSQLOptions(cfg map[string]any) sqlOptions {
+	schemas := stringList(cfg["schemas"])
+	if schema, ok := cfg["schema"].(string); ok {
+		schemas = []string{schema}
+	}
 	return sqlOptions{
-		schemas:      stringList(cfg["schemas"]),
+		schemas:      schemas,
 		include:      stringList(cfg["include"]),
 		exclude:      stringList(cfg["exclude"]),
 		includeViews: boolOption(cfg["include_views"], true),
@@ -87,9 +91,15 @@ func NewSQL(rawURL string, cfg map[string]any) (*SQLConnector, error) {
 	if err != nil || u.Host == "" {
 		return nil, Errorf("連接 URL 無效，格式如 mysql://user:pwd@host:3306/db、oracle://user:pwd@host:1521/SERVICE")
 	}
+	return newSQLConnector(u, cfg)
+}
+
+// newSQLConnector 讓分欄設定與完整 URL 共用方言、驅動選項及元數據過濾。
+func newSQLConnector(u *url.URL, cfg map[string]any) (*SQLConnector, error) {
 	scheme, _, _ := strings.Cut(strings.ToLower(u.Scheme), "+") // 兼容 SQLAlchemy 的 dialect+driver 寫法
 	var d dialect
 	var dsn string
+	var err error
 	switch scheme {
 	case "mysql":
 		d = &mysqlDialect{flavor: "mysql"}

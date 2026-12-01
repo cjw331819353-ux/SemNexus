@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,24 +22,28 @@ import (
 // config：
 //
 //	spec:          內聯 OpenAPI 文檔（對象）
-//	spec_url:      或文檔地址（JSON / YAML）；credential_ref 可提供拉取用的 Bearer Token
-//	base_url:      覆蓋文檔中的 servers[0].url
+//	spec_url:      文件網址或相對於 base_url 的路徑，預設 openapi.json
+//	base_url:      覆蓋文件中的 servers[0].url，也可用於解析文件路徑
+//	headers:       拉取文件用的 Header，敏感值使用 env:VAR；credential_ref 可提供 Bearer Token
 //	include_tags:  ["trade"]         只導入這些 tag 的接口
 //	include_paths: ["/v1/trade/*"]   只導入匹配的路徑
 //	max_depth:     6                 請求 / 響應體展開的最大深度
 
 var (
-	methods   = []string{"get", "post", "put", "patch", "delete"}
+	methods   = []string{"get", "post", "put", "patch", "delete", "head", "options"}
 	jsonTypes = []string{"application/json", "application/*+json", "*/*"}
 	slugRe    = regexp.MustCompile(`[^0-9a-zA-Z]+`)
 )
 
 // OpenAPIConnector 解析 OpenAPI 文檔。spec 為已解析的內聯文檔（可為 nil，此時從 spec_url 拉取）。
 type OpenAPIConnector struct {
-	spec   *omap
-	config *omap
-	token  string
-	client *http.Client
+	spec          *omap
+	config        *omap
+	docURL        string
+	headers       http.Header
+	headerSecrets []string
+	auth          *tokenRequest
+	client        *http.Client
 }
 
 // NewOpenAPI 構造 OpenAPI 連接器。configJSON 是數據源 config 的原始 JSON（保留鍵順序）。
@@ -51,26 +56,38 @@ func NewOpenAPI(configJSON []byte, token string) (*OpenAPIConnector, error) {
 	if cfg == nil {
 		cfg = newOmap()
 	}
-	return &OpenAPIConnector{spec: asMap(cfg.val("spec")), config: cfg, token: token,
-		client: &http.Client{Timeout: 15 * time.Second}}, nil
+	spec := asMap(cfg.val("spec"))
+	if entries, manual := cfg.get("endpoints"); manual {
+		spec, err = manualSpec(plain(entries), cfg.val("base_url"), cfg.val("spec") != nil || cfg.val("spec_url") != nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	doc, err := readDocumentConfig(spec.len() > 0, cfg.val("spec_url"), cfg.val("base_url"), plain(cfg.val("headers")), plain(cfg.val("auth")), token != "")
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		doc.headers.Set("Authorization", "Bearer "+token)
+	}
+	c := &OpenAPIConnector{spec: spec, config: cfg, docURL: doc.url, auth: doc.auth, headers: doc.headers,
+		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: doc.checkRedirect}}
+	if doc.url != "" {
+		c.headers, c.headerSecrets, err = requestHeaders(doc.headers)
+	}
+	return c, err
 }
 
 // load 返回內聯文檔，或從 spec_url 拉取並解析（YAML 是 JSON 的超集）。
-func (c *OpenAPIConnector) load(ctx context.Context) (*omap, error) {
-	if c.spec != nil {
+func (c *OpenAPIConnector) load(ctx context.Context, headers http.Header) (*omap, error) {
+	if c.spec.len() > 0 {
 		return c.spec, nil
 	}
-	specURL, _ := asString(c.config.val("spec_url"))
-	if specURL == "" {
-		return nil, Errorf("openapi 數據源需要 config.spec 或 config.spec_url")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, specURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.docURL, nil)
 	if err != nil {
 		return nil, Errorf("拉取 OpenAPI 文檔失敗：%v", err)
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	req.Header = headers
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, Errorf("拉取 OpenAPI 文檔失敗：%v", err)
@@ -94,13 +111,46 @@ func (c *OpenAPIConnector) load(ctx context.Context) (*omap, error) {
 	return spec, nil
 }
 
-// Test 拉取並解析文檔，返回版本、標題與接口數。
-func (c *OpenAPIConnector) Test(ctx context.Context) (map[string]any, error) {
-	spec, err := c.load(ctx)
+// discover 在每次受保護的文件請求前取證；測試模式也驗證僅供業務接口使用的認證設定。
+func (c *OpenAPIConnector) discover(ctx context.Context, test bool) (*omap, []DatasetSpec, error) {
+	headers := c.headers.Clone()
+	var token string
+	if c.auth != nil && (test || (c.docURL != "" && c.auth.UseForSpec)) {
+		var err error
+		token, err = c.auth.acquire(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if c.docURL != "" && c.auth.UseForSpec {
+			headers.Set(c.auth.Header, strings.TrimSpace(c.auth.Scheme+" "+token))
+		}
+	}
+	spec, err := c.load(ctx, headers)
 	if err != nil {
-		return nil, err
+		return nil, nil, Errorf("%s", Redact(err.Error(), token))
 	}
 	specs, err := ParseOpenAPI(spec, c.config)
+	if err != nil {
+		return nil, nil, Errorf("%s", Redact(err.Error(), token))
+	}
+	if c.auth != nil {
+		for i := range specs {
+			if specs[i].Props["auth_mode"] != "none" {
+				specs[i].Props["auth"] = c.auth.hint()
+			}
+		}
+	}
+	return spec, specs, nil
+}
+
+// Test 驗證共用 Header 引用及取證設定。手動與內聯來源也檢查實際 Header，只在記憶體讀取規格。
+func (c *OpenAPIConnector) Test(ctx context.Context) (map[string]any, error) {
+	if c.docURL == "" {
+		if _, _, err := requestHeaders(c.headers); err != nil {
+			return nil, err
+		}
+	}
+	spec, specs, err := c.discover(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -111,11 +161,8 @@ func (c *OpenAPIConnector) Test(ctx context.Context) (map[string]any, error) {
 
 // Introspect 解析全部（過濾後的）接口。
 func (c *OpenAPIConnector) Introspect(ctx context.Context) ([]DatasetSpec, error) {
-	spec, err := c.load(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return ParseOpenAPI(spec, c.config)
+	_, specs, err := c.discover(ctx, false)
+	return specs, err
 }
 
 // ---------------- 解析 ----------------
@@ -337,6 +384,10 @@ func ParseOpenAPI(spec, config *omap) ([]DatasetSpec, error) {
 			includePaths = append(includePaths, s)
 		}
 	}
+	// 手動清單本身已選定接口。舊匯入模式的過濾條件在切換回文件時才生效。
+	if _, manual := config.get("endpoints"); manual {
+		includeTags, includePaths = nil, nil
+	}
 	var baseURL any
 	if servers := asList(spec.val("servers")); len(servers) > 0 {
 		baseURL = asMap(servers[0]).val("url")
@@ -391,8 +442,16 @@ func ParseOpenAPI(spec, config *omap) ([]DatasetSpec, error) {
 			for i, t := range tags {
 				tagList[i] = t
 			}
-			out = append(out, DatasetSpec{Name: name, Kind: "api", Description: desc, Fields: fields,
-				Props: map[string]any{"method": strings.ToUpper(method), "path": path, "base_url": plain(baseURL), "tags": tagList}})
+			props := map[string]any{"method": strings.ToUpper(method), "path": path, "base_url": plain(baseURL), "tags": tagList}
+			if security, ok := op.val("security").([]any); ok && len(security) == 0 {
+				props["auth_mode"] = "none"
+			}
+			for _, key := range []string{"request_content_type", "response_types"} {
+				if value, ok := op.get("x-semnexus-" + strings.ReplaceAll(key, "_", "-")); ok {
+					props[key] = plain(value)
+				}
+			}
+			out = append(out, DatasetSpec{Name: name, Kind: "api", Description: desc, Fields: fields, Props: props})
 		}
 	}
 	return out, nil
@@ -450,7 +509,15 @@ func (r resolver) operationFields(common []any, op *omap, maxDepth int) ([]Field
 		}
 	}
 	responses := asMap(op.val("responses"))
-	for _, code := range []string{"200", "201", "2XX", "default"} {
+	// 優先展開最小的明確成功狀態碼，再使用 2XX 或 default；包括 202、206 等回應。
+	var success []string
+	for _, code := range pathsKeys(responses) {
+		if len(code) == 3 && code[0] == '2' && code[1] >= '0' && code[1] <= '9' && code[2] >= '0' && code[2] <= '9' {
+			success = append(success, code)
+		}
+	}
+	slices.Sort(success)
+	for _, code := range append(success, "2XX", "default") {
 		okV, exists := responses.get(code)
 		if !exists {
 			continue

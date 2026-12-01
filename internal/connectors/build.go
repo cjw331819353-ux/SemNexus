@@ -21,22 +21,33 @@ func Build(kind string, configJSON []byte, credentialRef *string) (*Built, error
 	b := &Built{Secrets: secretsOf(secret)}
 	switch kind {
 	case "sql":
-		if secret == "" {
-			return b, Errorf("sql 數據源需要 credential_ref（指向完整連接 URL 的環境變量）")
-		}
 		var cfg map[string]any
-		_ = json.Unmarshal(configJSON, &cfg)
-		c, err := NewSQL(secret, cfg)
+		if err := json.Unmarshal(configJSON, &cfg); err != nil {
+			return b, Errorf("SQL config 必須是 JSON 物件")
+		}
+		conn, err := readSQLConnection(cfg, credentialRef)
 		if err != nil {
 			return b, err
 		}
-		b.Connector = c
+		if conn == nil {
+			b.Connector, err = NewSQL(secret, cfg)
+			return b, err
+		}
+		password, err := ResolveCredential(conn.PasswordRef)
+		if err != nil {
+			return b, err
+		}
+		endpoint := conn.endpoint(password)
+		b.Secrets = secretsOf(endpoint.String())
+		b.Connector, err = newSQLConnector(endpoint, cfg)
+		return b, err
 	case "openapi":
 		c, err := NewOpenAPI(configJSON, secret)
 		if err != nil {
 			return b, err
 		}
 		b.Connector = c
+		b.Secrets = append(b.Secrets, c.headerSecrets...)
 	default:
 		return b, Errorf("不支持的數據源類型：%s", kind)
 	}

@@ -14,14 +14,14 @@ flowchart TB
         S1[semnexus<br/>何時用 + 先調 get_usage_guide]
     end
 
-    subgraph MCP[mcp/ — 厚：用法的唯一事實來源]
+    subgraph MCP[internal/mcp — 厚：用法的唯一事實來源（Go）]
         M0[guides: 工作流 / 參數約定 / 錯誤處理]
         M1[tools: get_usage_guide / normalize_text / search_terms ...]
         M2[resources + prompts]
     end
 
-    subgraph Service[service/ — 核心服務]
-        API[REST API 層<br/>FastAPI]
+    subgraph Service[Go 平台核心 cmd/ + internal/]
+        API[REST API 層<br/>chi]
         APP[應用服務層<br/>Domain / Term / Normalize / Search / Review]
         CORE[領域與算法層<br/>詞典匹配 · 召回 · 融合 · 消歧]
         INFRA[基礎設施層<br/>Repo · Embedding · Indexer · Cache]
@@ -73,7 +73,7 @@ flowchart TB
 - **選擇**：平台核心（REST、MCP、持久化、權限、數據源、檢索編排與融合）用 Go；分詞、繁簡、拼音、歸一化、消歧、向量、重排等智能語義計算留在 Python，作為無狀態 gRPC 引擎。
 - **理由**：Go 便於部署與長期維護，並發與資源可控；中文 NLP 與模型生態只有 Python 成熟，且算法迭代頻繁，獨立成引擎便於單獨擴容、發版。
 - **約束**：對外 REST / MCP 契約不變；以黑盒契約測試驗收，按路徑逐步切流。詳見 [09-go-core-python-engine.md](09-go-core-python-engine.md)。
-- **當前狀態**　M2 已完成。網關將管理及語義查詢送往 Go，Go worker 消費索引事件。Python 引擎提供語義計算，數據綁定與遷移由 Python service 處理。
+- **當前狀態**　M0～M4 已完成。REST、MCP、數據綁定、索引、同步與數據庫遷移都由 Go 實現；Python 只保留無狀態的語義引擎。
 
 ### ADR-5：索引最終一致
 - 寫操作在同一事務內寫入業務表 + `outbox` 事件表；後台 Indexer 消費 outbox，計算 embedding、更新分詞、刷新 PostgreSQL 的 `lexicon_state` 版本號，各實例按版本號熱加載。

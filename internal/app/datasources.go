@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,6 +53,7 @@ type DataSourceCreate struct {
 type DataSourcePatch struct {
 	Name, Description, Domain, CredentialRef, Status                                     *string
 	Config                                                                               map[string]any
+	ConfigPatch                                                                          map[string]any
 	SyncIntervalMinutes                                                                  *int
 	SetName, SetDescription, SetDomain, SetCredential, SetStatus, SetConfig, SetInterval bool
 }
@@ -150,38 +150,12 @@ func (s *Service) ListSources(ctx context.Context, tx pgx.Tx) ([]*DataSourceOut,
 	return out, err
 }
 
-// validateSource 校驗配置：不得含憑據明文；sql 必須有憑據引用；openapi 必須有文檔來源。
+// validateSource 把連接器的配置錯誤轉為 REST 可讀的 422。
 func validateSource(kind string, config map[string]any, ref *string) error {
-	if bad := connectors.FindSecretKeys(config); len(bad) > 0 {
-		return domain.Invalid("config 中不能包含憑據明文（%s），請改用 credential_ref", strings.Join(bad, ", "))
-	}
-	if err := connectors.ValidateRef(ref); err != nil {
+	if err := connectors.ValidateConfig(kind, config, ref); err != nil {
 		return domain.Invalid("%s", err.Error())
 	}
-	if kind == "sql" && (ref == nil || *ref == "") {
-		return domain.Invalid("sql 數據源需要 credential_ref（指向完整連接 URL 的環境變量，如 env:SEMNEXUS_DS_DW_URL）")
-	}
-	if kind == "openapi" && !nonEmpty(config["spec"]) && !nonEmpty(config["spec_url"]) {
-		return domain.Invalid("openapi 數據源需要 config.spec（內聯文檔）或 config.spec_url")
-	}
 	return nil
-}
-
-// nonEmpty 與 Python 真值判斷一致（nil / 空串 / 空對象 / 空數組為假）。
-func nonEmpty(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case string:
-		return x != ""
-	case map[string]any:
-		return len(x) > 0
-	case []any:
-		return len(x) > 0
-	case bool:
-		return x
-	}
-	return true
 }
 
 // CreateSource 新建數據源（調用方需 admin）。
@@ -223,13 +197,19 @@ func (s *Service) CreateSource(ctx context.Context, tx pgx.Tx, actor domain.Prin
 
 // UpdateSource 局部更新數據源；按合併後的狀態重新校驗。
 func (s *Service) UpdateSource(ctx context.Context, tx pgx.Tx, actor domain.Principal, code string, p DataSourcePatch) (*DataSourceOut, error) {
-	src, err := s.GetSource(ctx, tx, code)
+	// 先鎖定要合併的設定，兩次同時編輯不同欄位時會依序讀取最新版本。
+	src, err := scanSource(tx.QueryRow(ctx, sourceSelect+` WHERE s.code = $1 FOR UPDATE OF s`, code))
+	if store.IsNoRows(err) {
+		return nil, domain.NotFound("數據源不存在：%s", code)
+	}
 	if err != nil {
 		return nil, err
 	}
-	var config map[string]any
-	_ = json.Unmarshal(src.configRaw, &config)
-	changes := map[string]any{"config_changed": p.SetConfig}
+	config := map[string]any{}
+	if err := json.Unmarshal(src.configRaw, &config); err != nil {
+		return nil, err
+	}
+	changes := map[string]any{"config_changed": p.SetConfig || p.ConfigPatch != nil}
 	if p.SetDomain {
 		src.domainID = nil
 		if p.Domain != nil && *p.Domain != "" {
@@ -250,6 +230,17 @@ func (s *Service) UpdateSource(ctx context.Context, tx pgx.Tx, actor domain.Prin
 	if p.SetConfig {
 		config = p.Config
 	}
+	if config == nil {
+		config = map[string]any{}
+	}
+	// config_patch 僅取代指定頂層鍵，null 移除欄位，省略的內聯規格與進階選項沿用原值。
+	for key, value := range p.ConfigPatch {
+		if value == nil {
+			delete(config, key)
+		} else {
+			config[key] = value
+		}
+	}
 	if p.SetCredential {
 		src.CredentialRef, changes["credential_ref"] = p.CredentialRef, p.CredentialRef
 	}
@@ -258,9 +249,6 @@ func (s *Service) UpdateSource(ctx context.Context, tx pgx.Tx, actor domain.Prin
 	}
 	if p.SetStatus {
 		src.Status, changes["status"] = *p.Status, *p.Status
-	}
-	if config == nil {
-		config = map[string]any{}
 	}
 	if err := validateSource(src.Kind, config, src.CredentialRef); err != nil {
 		return nil, err

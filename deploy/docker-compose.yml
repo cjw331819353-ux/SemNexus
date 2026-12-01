@@ -1,22 +1,5 @@
 name: semnexus
 
-x-app: &app
-  build:
-    context: ..
-    dockerfile: deploy/docker/python.Dockerfile
-  image: semnexus:dev
-  # Python service 與數據源排程的環境：數據庫、鑑權、引擎地址
-  environment: &app-env
-    SEMNEXUS_DATABASE_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
-    SEMNEXUS_API_KEYS: &api-keys ${SEMNEXUS_API_KEYS-dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader}
-    SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
-    SEMNEXUS_INDEX_SYNC: "false"   # Python 寫入只入隊，由 Go worker 統一處理
-    SEMNEXUS_ENGINE_ADDR: engine:50051
-    SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
-  depends_on:
-    postgres:
-      condition: service_healthy
-
 x-go: &go
   image: semnexus-core:dev
   build:
@@ -24,7 +7,7 @@ x-go: &go
     dockerfile: deploy/docker/go.Dockerfile
   environment: &go-env
     SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
-    SEMNEXUS_API_KEYS: *api-keys
+    SEMNEXUS_API_KEYS: ${SEMNEXUS_API_KEYS-dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader}
     SEMNEXUS_ENGINE_ADDR: engine:50051
     SEMNEXUS_CORE_ADDR: ":8080"
     SEMNEXUS_INTERNAL_TOKEN: ${SEMNEXUS_INTERNAL_TOKEN:-dev-internal-token}
@@ -43,8 +26,8 @@ x-go: &go
     # 數據源憑據：平台只存引用 env:SEMNEXUS_DS_DEMO_DW_URL，連接串只在 Go 核心 / 同步進程的環境裡
     SEMNEXUS_DS_DEMO_DW_URL: ${SEMNEXUS_DS_DEMO_DW_URL:-mysql://semnexus_ro:semnexus_ro@warehouse:3306/dw}
   depends_on:
-    service:
-      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
 
 services:
   postgres:
@@ -84,14 +67,19 @@ services:
       interval: 5s
       retries: 20
 
-  # Python 核心：負責數據庫遷移與 OpenAPI 文檔（/docs）；M3 起業務接口全部由 Go 處理
-  service:
-    <<: *app
-    command: sh -c "cd service && alembic upgrade head && semnexus-api"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
-      interval: 5s
-      retries: 20
+  # 平台庫遷移（Go，取代 Alembic）：一次性任務，成功後 core / worker / sync 才啟動
+  migrate:
+    image: semnexus-core:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/go.Dockerfile
+    entrypoint: ["semnexus-migrate"]
+    environment:
+      SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
+      SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # Go 消費索引 outbox。
   worker:
@@ -117,7 +105,7 @@ services:
       interval: 3s
       retries: 40
 
-  # Go 平台核心與 Python 共用 Alembic 管理的表，啟動僅依賴資料庫遷移完成。
+  # Go 平台核心：全部 REST、管理端鑑權、API 文檔（/docs）與引擎的詞典快照接口。
   core:
     <<: *go
     environment:
@@ -131,7 +119,7 @@ services:
       interval: 5s
       retries: 20
 
-  # API 網關：按路徑分流到 Go / Python 核心，對外統一入口 http://localhost:8000
+  # API 網關：對外統一入口 http://localhost:8000，屏蔽內部接口
   gateway:
     image: nginx:stable-alpine
     volumes:
@@ -142,8 +130,6 @@ services:
       interval: 5s
       retries: 20
     depends_on:
-      service:
-        condition: service_healthy
       core:
         condition: service_healthy
 
@@ -173,15 +159,23 @@ services:
       gateway:
         condition: service_healthy
 
-  # 遠程 MCP（Streamable HTTP）；本地 Agent 一般用 stdio，見 plugin/.mcp.json
+  # 遠程 MCP（Go，Streamable HTTP，端點 /mcp）；本地 Agent 一般用 stdio，見 plugin/.mcp.json
   mcp:
-    <<: *app
+    image: semnexus-core:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/go.Dockerfile
     profiles: ["mcp"]
-    command: semnexus-mcp --transport streamable-http --host 0.0.0.0 --port 8001
+    entrypoint: ["semnexus-mcp", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8001"]
     environment:
       SEMNEXUS_BASE_URL: http://gateway/api/v1
       SEMNEXUS_API_KEY: ${SEMNEXUS_MCP_API_KEY:-dev-reader-key}
+      SEMNEXUS_DEFAULT_DOMAIN: ${SEMNEXUS_DEFAULT_DOMAIN:-}
     ports: ["8001:8001"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8001/healthz"]
+      interval: 5s
+      retries: 20
     depends_on:
       gateway:
         condition: service_healthy

@@ -75,7 +75,7 @@ function Console({ account, logout }: { account: Account; logout: () => Promise<
             <Route path="/playground" element={<PlaygroundPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/domains" element={<DomainsPage />} />
-            <Route path="/datasources" element={<DataSourcesPage />} />
+            <Route path="/datasources" element={<DataSourcesPage canConfigure={account.role === "admin"} />} />
             {account.role === "admin" && <Route path="/accounts" element={<Accounts currentID={account.id} />} />}
             <Route path="/import" element={<ImportPage />} />
             <Route path="/suggestions" element={<SuggestionsPage />} />

@@ -55,8 +55,8 @@ def local_checks(admin: httpx.Client, invite: str) -> None:
     password = secrets.token_urlsafe(24)
     me = signed(member, activate(member, link, password))
     assert me["username"] == "analyst" and me["role"] == "reader"
-    for path, backend in (("domains", "go"), ("datasources", "python")):
-        assert expect(member.get(path)).headers["X-SemNexus-Backend"] == backend
+    for path in ("domains", "datasources"):  # M4 起全部接口都由 Go 處理
+        assert expect(member.get(path)).headers["X-SemNexus-Backend"] == "go"
         expect(member.post(path, json={}, headers={"X-CSRF-Token": ""}), 403)
     expect(member.post("domains", json={"code": "trial", "name": "驗收"}), 403)
     expect(member.post("datasources/missing:test"), 403)

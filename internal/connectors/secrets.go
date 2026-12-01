@@ -14,6 +14,8 @@ var (
 	refPattern = regexp.MustCompile(`^(env):([A-Za-z_][A-Za-z0-9_]*)$`)
 	// config 頂層禁止出現的鍵：憑據必須走 credential_ref
 	secretKey = regexp.MustCompile(`(?i)pass(word)?|secret|token|api[_-]?key|credential|private[_-]?key`)
+	// 額外涵蓋代理認證、Cookie 與供應商自訂的驗證標頭。
+	authHeader = regexp.MustCompile(`(?i)authorization|authentication|cookie|^x-auth$|[-_](key|signature)$`)
 	// URL 中的 user:password@ 一律脫敏
 	urlPassword = regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+@`)
 )
@@ -46,7 +48,7 @@ func ResolveCredential(ref *string) (string, error) {
 func FindSecretKeys(config map[string]any) []string {
 	var out []string
 	for k := range config {
-		if k != "spec" && secretKey.MatchString(k) {
+		if k != "spec" && k != "password_ref" && secretKey.MatchString(k) {
 			out = append(out, k)
 		}
 	}
