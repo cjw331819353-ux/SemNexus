@@ -15,6 +15,7 @@ import (
 	"github.com/cjw331819353-ux/SemNexus/internal/app"
 	"github.com/cjw331819353-ux/SemNexus/internal/config"
 	"github.com/cjw331819353-ux/SemNexus/internal/domain"
+	"github.com/cjw331819353-ux/SemNexus/internal/identity"
 	"github.com/cjw331819353-ux/SemNexus/internal/store"
 )
 
@@ -27,11 +28,12 @@ type Server struct {
 	lexiconPool *pgxpool.Pool
 	svc         *app.Service
 	keys        map[string]config.KeyInfo
+	oidc        *identity.OIDC
 }
 
 // NewServer 構造 HTTP 處理器。
-func NewServer(pool, lexiconPool *pgxpool.Pool, svc *app.Service) *Server {
-	return &Server{pool: pool, lexiconPool: lexiconPool, svc: svc, keys: svc.Config.APIKeys}
+func NewServer(pool, lexiconPool *pgxpool.Pool, svc *app.Service, console config.Console) *Server {
+	return &Server{pool: pool, lexiconPool: lexiconPool, svc: svc, keys: svc.Config.APIKeys, oidc: identity.NewOIDC(console)}
 }
 
 type ctxKey struct{}
@@ -42,19 +44,25 @@ func principal(r *http.Request) domain.Principal {
 	return p
 }
 
-// authenticate 校驗 API Key（X-API-Key 優先，其次 Authorization: Bearer），並把調用方放入上下文。
+// authenticate 優先驗證明確提供的服務憑據，瀏覽器則以當前工作階段及 CSRF 憑據識別。
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("X-API-Key")
 		if auth := r.Header.Get("Authorization"); key == "" && len(auth) > 7 && strings.EqualFold(auth[:7], "bearer ") {
 			key = strings.TrimSpace(auth[7:])
 		}
-		if key == "" {
-			writeError(w, r, domain.Unauthorized("缺少 API Key（Authorization: Bearer <key> 或 X-API-Key）"))
+		if key == "" && r.Header.Get("Authorization") == "" && r.Header.Get("X-API-Key") == "" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			account, err := s.browserAccount(r)
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, account.Principal())))
 			return
 		}
 		info, ok := s.keys[key]
-		if !ok {
+		if !ok || key == "" {
 			writeError(w, r, domain.Unauthorized("API Key 無效"))
 			return
 		}
@@ -117,37 +125,40 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/internal/v1/lexicon", s.lexicon)
 
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(s.authenticate)
-		// 業務域 / 主題域
-		r.Get("/domains", s.listDomains)
-		r.Post("/domains", s.createDomain)
-		r.Get("/domains/{code}", s.getDomain)
-		r.Patch("/domains/{code}", s.updateDomain)
-		r.Delete("/domains/{code}", s.deleteDomain)
-		r.Get("/domains/{code}/subjects", s.listSubjects)
-		r.Post("/domains/{code}/subjects", s.createSubject)
-		r.Patch("/subjects/{id}", s.updateSubject)
-		r.Delete("/subjects/{id}", s.deleteSubject)
-		// 術語 / 生命週期 / 別名
-		r.Get("/terms", s.listTerms)
-		r.Post("/terms", s.createTerm)
-		r.Get("/terms/{ref}", s.getTerm)
-		r.Patch("/terms/{ref}", s.updateTerm)
-		r.Post("/terms/{ref}", s.termAction) // /terms/{id}:submit|approve|reject|deprecate
-		r.Get("/terms/{ref}/aliases", s.listAliases)
-		r.Post("/terms/{ref}/aliases", s.addAlias)
-		r.Post("/alias-bindings/{ref}", s.bindingAction) // /alias-bindings/{id}:approve
-		r.Delete("/alias-bindings/{ref}", s.deleteBinding)
-		// 語義查詢由 Go 編排，引擎負責語言分析與消歧。
-		r.Post("/admin/reindex", s.reindex)
-		r.Post("/search", s.search)
-		r.Post("/resolve", s.resolve)
-		r.Post("/normalize", s.normalize)
-		// 建議 / 反饋
-		r.Get("/suggestions", s.listSuggestions)
-		r.Post("/suggestions", s.createSuggestion)
-		r.Post("/suggestions/{ref}", s.suggestionAction) // /suggestions/{id}:accept|reject
-		r.Post("/feedback", s.submitFeedback)
+		r.Route("/auth", s.authRoutes)
+		r.Group(func(r chi.Router) {
+			r.Use(s.authenticate)
+			// 業務域 / 主題域
+			r.Get("/domains", s.listDomains)
+			r.Post("/domains", s.createDomain)
+			r.Get("/domains/{code}", s.getDomain)
+			r.Patch("/domains/{code}", s.updateDomain)
+			r.Delete("/domains/{code}", s.deleteDomain)
+			r.Get("/domains/{code}/subjects", s.listSubjects)
+			r.Post("/domains/{code}/subjects", s.createSubject)
+			r.Patch("/subjects/{id}", s.updateSubject)
+			r.Delete("/subjects/{id}", s.deleteSubject)
+			// 術語 / 生命週期 / 別名
+			r.Get("/terms", s.listTerms)
+			r.Post("/terms", s.createTerm)
+			r.Get("/terms/{ref}", s.getTerm)
+			r.Patch("/terms/{ref}", s.updateTerm)
+			r.Post("/terms/{ref}", s.termAction) // /terms/{id}:submit|approve|reject|deprecate
+			r.Get("/terms/{ref}/aliases", s.listAliases)
+			r.Post("/terms/{ref}/aliases", s.addAlias)
+			r.Post("/alias-bindings/{ref}", s.bindingAction) // /alias-bindings/{id}:approve
+			r.Delete("/alias-bindings/{ref}", s.deleteBinding)
+			// 語義查詢由 Go 編排，引擎負責語言分析與消歧。
+			r.Post("/admin/reindex", s.reindex)
+			r.Post("/search", s.search)
+			r.Post("/resolve", s.resolve)
+			r.Post("/normalize", s.normalize)
+			// 建議 / 反饋
+			r.Get("/suggestions", s.listSuggestions)
+			r.Post("/suggestions", s.createSuggestion)
+			r.Post("/suggestions/{ref}", s.suggestionAction) // /suggestions/{id}:accept|reject
+			r.Post("/feedback", s.submitFeedback)
+		})
 	})
 	return r
 }

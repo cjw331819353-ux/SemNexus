@@ -7,10 +7,14 @@ import {
   ExperimentOutlined,
   FileTextOutlined,
   ImportOutlined,
+  TeamOutlined,
+  LogoutOutlined,
 } from "@ant-design/icons";
-import { Button, Layout, Menu } from "antd";
+import { Button, Layout, Menu, Space, Tag } from "antd";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { ApiKeyButton } from "./components/ApiKeyButton";
+import { AccountGate } from "./components/AccountGate";
+import { roles, type Account } from "./api/account";
+import Accounts from "./pages/Accounts";
 import DashboardPage from "./pages/Dashboard";
 import DataSourcesPage from "./pages/DataSources";
 import DomainsPage from "./pages/Domains";
@@ -29,14 +33,19 @@ const MENU = [
   { key: "/suggestions", icon: <AuditOutlined />, label: "建議審核" },
 ];
 
-/**
- * 應用外殼：左側導航 + 頂部工具條 + 路由內容區。
- * 頂部右側提供 API 文檔入口與 API Key 設置。
- */
+/** 登入狀態決定路由可見性；帳號或角色改變時會重新建立業務頁面的狀態。 */
 export default function App() {
+  return <AccountGate>{(account, logout) =>
+    <Console key={account.id + account.role} account={account} logout={logout} />
+  }</AccountGate>;
+}
+
+/** 已登入的應用外殼，在工具列標示目前身分，管理員另有帳號管理入口。 */
+function Console({ account, logout }: { account: Account; logout: () => Promise<void> }) {
   const nav = useNavigate();
   const loc = useLocation();
-  const selected = MENU.find((m) => m.key !== "/" && loc.pathname.startsWith(m.key))?.key ?? "/";
+  const menu = account.role === "admin" ? [...MENU, { key: "/accounts", icon: <TeamOutlined />, label: "帳號管理" }] : MENU;
+  const selected = menu.find((m) => m.key !== "/" && loc.pathname.startsWith(m.key))?.key ?? "/";
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -48,7 +57,7 @@ export default function App() {
         <div style={{ padding: "0 20px 12px" }}>
           <div className="aurora-bar" />
         </div>
-        <Menu mode="inline" selectedKeys={[selected]} items={MENU} onClick={(e) => nav(e.key)} />
+        <Menu mode="inline" selectedKeys={[selected]} items={menu} onClick={(e) => nav(e.key)} />
       </Layout.Sider>
       <Layout>
         <Layout.Header
@@ -57,7 +66,8 @@ export default function App() {
           <Button icon={<FileTextOutlined />} href="/docs" target="_blank">
             API 文檔
           </Button>
-          <ApiKeyButton />
+          <Space><span>{account.display_name}</span><Tag>{roles[account.role]}</Tag></Space>
+          <Button icon={<LogoutOutlined />} onClick={logout}>登出</Button>
         </Layout.Header>
         <Layout.Content>
           <Routes>
@@ -66,6 +76,7 @@ export default function App() {
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/domains" element={<DomainsPage />} />
             <Route path="/datasources" element={<DataSourcesPage />} />
+            {account.role === "admin" && <Route path="/accounts" element={<Accounts currentID={account.id} />} />}
             <Route path="/import" element={<ImportPage />} />
             <Route path="/suggestions" element={<SuggestionsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />

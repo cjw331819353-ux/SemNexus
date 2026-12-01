@@ -26,13 +26,14 @@
 
 ```bash
 make up      # 啟動 PostgreSQL、engine、service、core、worker、sync、gateway、web，自動執行遷移
+make admin-invite  # 在終端取得第一個本地管理員 admin 的一次性設定密碼連結
 make seed    # 寫入演示數據（公共 / 電商 / B2B 三個業務域）
 ```
 
-- [管理端](http://localhost:8080) 使用宿主機 `8080`，首次打開時設置 API Key。[管理端說明](docs/10-web-console.md)
+- [管理端](http://localhost:8080) 使用帳號密碼或公司 OIDC 單一登入。首次開啟 `make admin-invite` 產生的連結，自訂密碼後即可在「帳號管理」邀請成員、調整角色及停用帳號。[帳號與 SSO 設定](docs/10-web-console.md#帳號與單一登入)
 - REST 網關使用宿主機 `8000`，API 文檔見 [Swagger UI](http://localhost:8000/docs)。響應頭 `X-SemNexus-Backend` 顯示請求由 `go` 或 `python` 處理。
 - Compose 內網使用 `core:8080`、`service:8000` 和 `engine:50051`。引擎直連 core 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。宿主機 `5432` 連 PostgreSQL。
-- 開發 API Key：`dev-admin-key`（admin）、`dev-reader-key`（reader），配置見 `deploy/docker-compose.yml`
+- CLI、SDK 和 MCP 可繼續用服務 API Key。Compose 的本機示例提供 `dev-admin-key` 和 `dev-reader-key`，部署時以 `SEMNEXUS_API_KEYS` 指定服務憑據，設為空字串即可停用。
 
 ```bash
 curl -s localhost:8000/api/v1/normalize \
@@ -83,6 +84,7 @@ make go-check           # Go 格式、vet、單元測試
 make go-gen             # 重新生成 Go gRPC 代碼
 make web-dev            # Vite 熱更新，宿主機 5173
 make web-check          # TypeScript 檢查與前端構建
+make auth-check         # 經兩層網關驗證帳號、角色、停用與完整 OIDC 登入
 make proto              # 修改 engine.proto 後重新生成 Python gRPC 代碼
 make lint               # ruff + import-linter（分層與包依賴約束）
 ```

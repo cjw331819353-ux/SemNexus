@@ -1,13 +1,27 @@
-COMPOSE := docker compose -f deploy/docker-compose.yml
+.DEFAULT_GOAL := help
+# Compose 以 deploy 為專案目錄；明確載入與 .env.example 同層的部署設定。
+COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f deploy/docker-compose.yml
 RUN_IN := $(COMPOSE) run --rm --no-deps -v $(CURDIR):/app service
 
 WEB_NODE := docker run --rm -v $(CURDIR)/web:/web -w /web node:22-bookworm-slim
 
 .PHONY: go-gen go-check proto contract eval verify-m2 web-dev web-check help up down logs migrate seed test lint lock plugin mcp-stdio dev
 
+.PHONY: admin-invite admin-reset auth-check
+
+# 在操作員的終端顯示首名管理員的單次設定連結。
+admin-invite:
+	@$(COMPOSE) exec -T core semnexus-admin-invite
+
+# 由可操作核心容器的部署人員替既有的本地 admin 換發重設密碼連結。
+admin-reset:
+	@$(COMPOSE) exec -T core semnexus-admin-invite -recover
+
 help:
 	@echo "make up               啟動全部服務（postgres / engine / service / worker / sync / core / gateway / web）"
 	@echo "make seed             寫入演示數據"
+	@echo "make admin-invite     產生首名管理員 admin 的設定密碼連結（24 小時有效）"
+	@echo "make admin-reset      替既有本地管理員 admin 換發密碼連結"
 	@echo "make test             單元測試：service / mcp / engine（容器內）"
 	@echo "make lint             ruff + import-linter"
 	@echo "make lock             生成 / 更新 uv.lock"
@@ -19,6 +33,7 @@ help:
 	@echo "make contract         驗收網關；CONTRACT_TARGET=python 驗收 Python 基線"
 	@echo "make eval             比對兩套索引及搜尋的 Recall@5、Top-1"
 	@echo "make verify-m2        評測並演練引擎停機與恢復"
+	@echo "make auth-check       驗證管理端帳號、權限與 OIDC 完整流程"
 	@echo "make web-dev          前端熱更新開發 http://localhost:5173"
 	@echo "make web-check        前端類型檢查 + 構建"
 
@@ -36,7 +51,7 @@ migrate:
 	$(COMPOSE) run --rm service sh -c "cd service && alembic upgrade head"
 
 seed:
-	$(COMPOSE) run --rm -e SEMNEXUS_BASE_URL=http://gateway/api/v1 -e SEMNEXUS_API_KEY=dev-admin-key \
+	@SEMNEXUS_API_KEY="$${SEMNEXUS_SEED_API_KEY:-dev-admin-key}" $(COMPOSE) run --rm -e SEMNEXUS_BASE_URL=http://gateway/api/v1 -e SEMNEXUS_API_KEY \
 		service python scripts/seed_demo.py
 
 test:
@@ -96,6 +111,9 @@ proto:
 	$(RUN_IN) sh -c "uv sync --all-packages --frozen -q && python -m grpc_tools.protoc -I proto \
 		--python_out=proto/python --grpc_python_out=proto/python --pyi_out=proto/python \
 		proto/semnexus_proto/engine/v1/engine.proto"
+
+auth-check:
+	sh tests/acceptance/verify_accounts.sh
 
 # ---------- Go 核心 ----------
 GO := docker run --rm -e GOTOOLCHAIN=local -v $(CURDIR):/src -w /src -v semnexus-gomod:/go/pkg/mod -v semnexus-gobuild:/root/.cache/go-build golang:1.24.8

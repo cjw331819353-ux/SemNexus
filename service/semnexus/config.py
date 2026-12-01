@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
     # "key:role[:name],..."；role ∈ reader / writer / reviewer / admin
-    api_keys: str = "dev-admin-key:admin:dev-admin"
+    api_keys: str = ""
     timezone: str = "Asia/Shanghai"
     common_domain_code: str = "common"
 

@@ -13,7 +13,7 @@ export interface QueryState<T> {
  * 輕量的數據獲取 Hook。
  *
  * - deps 變化時重新請求；組件卸載或請求被新請求取代時丟棄過期結果，避免競態覆蓋。
- * - API Key 變更（semnexus:apikey 事件）時自動重新請求。
+ * - 帳號切換由 AccountGate 卸載原有頁面，避免沿用其他帳號的查詢結果。
  * - fetcher 返回 null 表示「條件不足，暫不請求」（例如尚未選擇業務域）。
  */
 export function useQuery<T>(fetcher: () => Promise<T> | null, deps: unknown[]): QueryState<T> {
@@ -24,12 +24,6 @@ export function useQuery<T>(fetcher: () => Promise<T> | null, deps: unknown[]): 
   const seq = useRef(0);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-
-  useEffect(() => {
-    const onKey = () => reload();
-    window.addEventListener("semnexus:apikey", onKey);
-    return () => window.removeEventListener("semnexus:apikey", onKey);
-  }, [reload]);
 
   useEffect(() => {
     const p = fetcher();
@@ -52,7 +46,7 @@ export function useQuery<T>(fetcher: () => Promise<T> | null, deps: unknown[]): 
 /** 把任意錯誤轉成可展示的文字。 */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 401) return "未授權：請在右上角設置有效的 API Key";
+    if (e.status === 401) return "登入已失效，請重新登入";
     if (e.status === 403) return `權限不足：${e.message}`;
     return `${e.status} ${e.message}`;
   }

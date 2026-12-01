@@ -2,11 +2,11 @@
  * 後端 API 客戶端。
  *
  * - 所有請求走同源 /api/v1（開發時由 Vite 代理、部署時由 nginx 代理到 service）。
- * - API Key 保存在瀏覽器 localStorage，以 Bearer 方式發送；平台不在前端內置任何密鑰。
+ * - 瀏覽器使用 HttpOnly Cookie；寫入時附上由同源登入端點取得的 CSRF 憑據。
  * - 錯誤統一拋 ApiError，message 取後端 Problem Details 的 detail。
  */
 
-const KEY_STORAGE = "semnexus.apiKey";
+let csrf = "";
 const BASE = "/api/v1";
 
 /** 後端返回的錯誤（HTTP 狀態碼 + 可讀信息 + 原始響應體）。 */
@@ -20,16 +20,8 @@ export class ApiError extends Error {
   }
 }
 
-/** 讀取當前保存的 API Key；未設置時返回空字符串。 */
-export function getApiKey(): string {
-  return localStorage.getItem(KEY_STORAGE) ?? "";
-}
-
-/** 保存 API Key 並廣播變更事件，讓依賴權限的界面重新加載。 */
-export function setApiKey(key: string): void {
-  localStorage.setItem(KEY_STORAGE, key.trim());
-  window.dispatchEvent(new Event("semnexus:apikey"));
-}
+/** 更新目前分頁的寫入憑據，登入逾期或登出時清空。 */
+export function setCSRF(value: string): void { csrf = value; }
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 
@@ -56,8 +48,11 @@ export async function request<T>(
   opts: { query?: Query; json?: unknown; raw?: string; contentType?: string } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
-  const key = getApiKey();
-  if (key) headers.Authorization = `Bearer ${key}`;
+  const sentCSRF = csrf;
+  if (method !== "GET" && method !== "HEAD") {
+    headers["X-SemNexus-Client"] = "console";
+    if (sentCSRF) headers["X-CSRF-Token"] = sentCSRF;
+  }
   let body: BodyInit | undefined;
   if (opts.json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -66,7 +61,10 @@ export async function request<T>(
     headers["Content-Type"] = opts.contentType ?? "text/plain";
     body = opts.raw;
   }
-  const resp = await fetch(`${BASE}${path}${qs(opts.query)}`, { method, headers, body });
+  const resp = await fetch(`${BASE}${path}${qs(opts.query)}`, { method, headers, body, credentials: "same-origin", cache: "no-store" });
+  if (resp.status === 401 && sentCSRF && sentCSRF === csrf && path !== "/auth/login") {
+    window.dispatchEvent(new Event("semnexus:expired"));
+  }
   if (resp.status === 204) return undefined as T;
   const text = await resp.text();
   let data: unknown = undefined;

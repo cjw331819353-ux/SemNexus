@@ -25,6 +25,11 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg := config.Load()
+	console, err := config.LoadConsole()
+	if err != nil {
+		slog.Error("console configuration", "err", err)
+		os.Exit(1)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -51,7 +56,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.NewServer(pool, lexiconPool, &app.Service{Engine: eng, Config: cfg}).Handler(),
+		Handler:           api.NewServer(pool, lexiconPool, &app.Service{Engine: eng, Config: cfg}, console).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

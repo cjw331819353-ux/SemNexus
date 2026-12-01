@@ -8,7 +8,7 @@ x-app: &app
   # Python service 與數據源排程的環境：數據庫、鑑權、引擎地址
   environment: &app-env
     SEMNEXUS_DATABASE_URL: postgresql+psycopg://semnexus:semnexus@postgres:5432/semnexus
-    SEMNEXUS_API_KEYS: &api-keys dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader
+    SEMNEXUS_API_KEYS: &api-keys ${SEMNEXUS_API_KEYS-dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader}
     SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
     SEMNEXUS_INDEX_SYNC: "false"   # Python 寫入只入隊，由 Go worker 統一處理
     SEMNEXUS_ENGINE_ADDR: engine:50051
@@ -24,7 +24,7 @@ x-go: &go
   build:
     context: ..
     dockerfile: deploy/docker/go.Dockerfile
-  environment:
+  environment: &go-env
     SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
     SEMNEXUS_API_KEYS: *api-keys
     SEMNEXUS_ENGINE_ADDR: engine:50051
@@ -108,6 +108,12 @@ services:
   # Go 平台核心與 Python 共用 Alembic 管理的表，啟動僅依賴資料庫遷移完成。
   core:
     <<: *go
+    environment:
+      <<: *go-env
+      SEMNEXUS_CONSOLE_ORIGIN: ${SEMNEXUS_CONSOLE_ORIGIN:-http://localhost:8080}
+      SEMNEXUS_OIDC_ISSUER: ${SEMNEXUS_OIDC_ISSUER:-}
+      SEMNEXUS_OIDC_CLIENT_ID: ${SEMNEXUS_OIDC_CLIENT_ID:-}
+      SEMNEXUS_OIDC_CLIENT_SECRET: ${SEMNEXUS_OIDC_CLIENT_SECRET:-}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
       interval: 5s
@@ -162,7 +168,7 @@ services:
     command: semnexus-mcp --transport streamable-http --host 0.0.0.0 --port 8001
     environment:
       SEMNEXUS_BASE_URL: http://gateway/api/v1
-      SEMNEXUS_API_KEY: dev-reader-key
+      SEMNEXUS_API_KEY: ${SEMNEXUS_MCP_API_KEY:-dev-reader-key}
     ports: ["8001:8001"]
     depends_on:
       gateway:

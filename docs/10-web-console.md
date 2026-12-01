@@ -6,6 +6,8 @@ React 18 + TypeScript + Vite + Ant Design 5。只通過同源的 `/api/v1` 訪�
 
 | 路徑 | 頁面 | 功能 | 權限 |
 |------|------|------|------|
+| `/login`、`/activate` | 登入、設定密碼 | 本地帳號登入、公司單一登入、兌換邀請及重設密碼 | 公開登入入口 |
+| `/accounts` | 帳號管理 | 邀請本地帳號、重發密碼連結、調整角色與啟用狀態 | 管理員帳號 |
 | `/` | 概覽 | 業務域、術語（已發布 / 待審 / 草稿）、待審建議、數據源、失效綁定的 KPI；數據源狀態卡片 | reader（建議數需 writer） |
 | `/playground` | 語義調試 | 歸一化：原文高亮（已採納 / 需確認 / 未識別）、實體卡片（置信度、時間範圍、表 / API 綁定、備選）；混合檢索：各召回通道排名、得分及引擎停機時的降級提示 | reader |
 | `/terms` | 術語與黑話 | 按業務域 / 主題域 / 類型 / 狀態 / 名稱過濾；詳情抽屜：生命週期操作、別名增加與審核、數據綁定；新建術語 | reader / writer / reviewer |
@@ -40,7 +42,34 @@ make web-dev     # 熱更新開發：http://localhost:5173（node 容器內運�
 make web-check   # 類型檢查 + 生產構建
 ```
 
-首次打開會提示設置 API Key（只保存在本瀏覽器 localStorage）。本地開發 Key 見 `deploy/docker-compose.yml` 的 `SEMNEXUS_API_KEYS`。
+## 帳號與單一登入
+
+### 本地帳號
+
+1. 啟動服務後執行 `make admin-invite`。開啟終端顯示的連結，為第一個帳號 `admin` 設定密碼。連結可用一次，24 小時內有效。首次設定完成前，重新執行指令可換發連結。
+2. 在「帳號管理」選「邀請成員」，指定帳號和角色，將設定連結私下交給本人。成員自行設定密碼，之後可在登入頁使用帳號與密碼。
+3. 成員忘記密碼時，管理員可在該列選「產生設定連結」。兌換新連結會登出這個帳號的所有舊工作階段。「停用」會立即撤銷工作階段及設定連結。角色沿用 reader、writer、reviewer、admin，兩個後端在每次請求時都會讀取當前角色。
+
+如果初始管理員 `admin` 遺失密碼，部署人員可在主機執行 `make admin-reset` 換發連結。復原限於仍具管理員角色且啟用中的本地 `admin`。
+
+本地密碼至少 12 個字元，UTF-8 編碼上限 72 位元組。連續五次密碼錯誤後，該帳號暫停密碼登入 15 分鐘。瀏覽器工作階段有效期為 8 小時，登出會即時撤銷該次工作階段。
+
+### 接入公司 OIDC
+
+在公司的身分提供者建立 Web 應用程式，啟用 Authorization Code 與 PKCE S256，允許 `openid profile`。使用公司租戶專屬 issuer，並在提供者端指派可使用 SemNexus 的人員。將管理端的**完整公開網址**加上 `/api/v1/auth/oidc/callback` 登記為回呼，例如 `https://semnexus.example.com/api/v1/auth/oidc/callback`。
+
+以部署環境變數或專案根目錄的 `.env` 設定下列值，執行 `make up` 後，登入頁會出現「使用公司帳號登入（SSO）」。手動執行 Compose 且使用根目錄 `.env` 時，請加上 `--env-file .env`。
+
+| 環境變數 | 值 |
+|---|---|
+| `SEMNEXUS_CONSOLE_ORIGIN` | 對外的管理端來源，例如 `https://semnexus.example.com`。本機預設 `http://localhost:8080`，使用 Vite 時可改成 `http://localhost:5173` 並同步更新 IdP 回呼。 |
+| `SEMNEXUS_OIDC_ISSUER` | 提供者發布的完整 issuer，可包含租戶路徑。核心會探索授權、token 和簽章金鑰端點。 |
+| `SEMNEXUS_OIDC_CLIENT_ID` | 提供者發給此應用程式的 client ID。 |
+| `SEMNEXUS_OIDC_CLIENT_SECRET` | 機密用戶端的 secret，透過部署環境交給 Go 核心。支援 PKCE 的公開用戶端可留空。 |
+
+核心驗證 ID Token 的簽章、issuer、audience、有效期與 nonce，再用 issuer 和 sub 對應帳號。首次 SSO 登入建立讀者帳號，管理員可在「帳號管理」核對該列的 issuer、sub 後調整角色。同名的本地與公司帳號各自保有權限。SSO 成功後會回到原本開啟的管理頁。[OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
+
+工作階段由 Go 簽發，Go 及 Python 以同一份資料庫紀錄授權。管理端採用 HttpOnly、SameSite=Lax Cookie，正式 HTTPS 來源會啟用 Secure。寫入請求附加同源 API 發出的 CSRF 憑據。CLI、SDK、MCP 仍可使用 `Authorization: Bearer` 或 `X-API-Key`。帳號管理需要已登入的管理員工作階段。
 
 ## 目錄
 
@@ -50,8 +79,8 @@ web/
 ├── src/
 │   ├── theme.ts / styles.css      # 設計令牌與佈局原語
 │   ├── api/                       # client（鑑權、錯誤）、hooks（useQuery）、types
-│   ├── components/                # 通用展示、業務域 / 主題域選擇、API Key 設置
-│   └── pages/                     # 七個頁面
+│   ├── components/                # 通用展示、業務域 / 主題域選擇、登入及啟用頁面
+│   └── pages/                     # 業務頁面與帳號管理
 ```
 
 ## 後續

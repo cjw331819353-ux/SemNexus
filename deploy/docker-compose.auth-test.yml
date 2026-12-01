@@ -1,0 +1,19 @@
+# 管理端及測試 IdP 共用 core 的回環網路，可直接走真實回呼網址。
+services:
+  core:
+    environment:
+      SEMNEXUS_CONSOLE_ORIGIN: http://localhost
+      SEMNEXUS_OIDC_ISSUER: http://127.0.0.1:9876
+      SEMNEXUS_OIDC_CLIENT_ID: semnexus-test
+      SEMNEXUS_OIDC_CLIENT_SECRET: test-client-secret
+  web:
+    network_mode: service:core
+    ports: !reset []
+  oidc-fixture:
+    image: semnexus:dev
+    network_mode: service:core
+    command: python tests/acceptance/oidc_fixture.py
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9876/.well-known/openid-configuration')"]
+      interval: 2s
+      retries: 20

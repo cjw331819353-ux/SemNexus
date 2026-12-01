@@ -189,6 +189,34 @@ body,
   word-break: break-all;
 }
 
+.login-page {
+  min-height: 100dvh;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: var(--pad);
+  background: radial-gradient(ellipse at 68% 20%, #e8effb 0, transparent 48%), var(--bg);
+}
+.login-card {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--gap);
+  width: min(100%, 410px);
+  padding: var(--pad);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+.login-card .brand { padding: 0; }
+.login-card h1 { margin: 6px 0 0; font-size: 25px; line-height: 1.3; }
+.login-card .ant-divider { margin: 0; }
+.login-card .ant-form-item { margin-bottom: var(--gap); }
+.login-card .ant-btn, .login-card .ant-input, .login-card .ant-input-affix-wrapper { min-height: 40px; }
+.login-card .ant-input-affix-wrapper .ant-input { min-height: auto; }
+.login-note, .account-subject { color: var(--text-2); font-size: 13px; line-height: 1.6; margin: 0; }
+.account-subject, .invite-link { overflow-wrap: anywhere; }
+
 .binding-line {
   display: flex;
   align-items: center;

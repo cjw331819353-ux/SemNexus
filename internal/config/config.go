@@ -61,7 +61,7 @@ func Load() Config {
 		InternalToken: os.Getenv("SEMNEXUS_INTERNAL_TOKEN"),
 		Addr:          env("SEMNEXUS_CORE_ADDR", ":8080"),
 		DatabaseURL:   NormalizeDatabaseURL(env("SEMNEXUS_DATABASE_URL", "postgres://semnexus:semnexus@localhost:5432/semnexus")),
-		APIKeys:       ParseAPIKeys(env("SEMNEXUS_API_KEYS", "dev-admin-key:admin:dev-admin")),
+		APIKeys:       ParseAPIKeys(os.Getenv("SEMNEXUS_API_KEYS")),
 		EngineAddr:    env("SEMNEXUS_ENGINE_ADDR", "localhost:50051"),
 		EngineTimeout: time.Duration(timeout * float64(time.Second)),
 	}
