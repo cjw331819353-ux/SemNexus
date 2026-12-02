@@ -340,11 +340,12 @@ func (s *Service) ImportModel(ctx context.Context, tx pgx.Tx, p domain.Principal
 				return nil, err
 			}
 			if term.Status == "draft" || rev != nil {
-				members = append(members, ChangeItem{Term: item.ID})
+				members = append(members, ChangeItem{Term: item.ID, Name: term.Name})
 			}
 		}
 		if len(members) > 0 {
-			out.ChangeSet, err = s.PutChange(ctx, batch, p, in.ChangeSet, "匯入 "+in.Domain+" 元模型", members)
+			summary := fmt.Sprintf("匯入 %s 元模型 · %s 等 %d 項", in.Domain, members[0].Name, len(members))
+			out.ChangeSet, err = s.PutChange(ctx, batch, p, in.ChangeSet, summary, members)
 			if err != nil {
 				return nil, err
 			}

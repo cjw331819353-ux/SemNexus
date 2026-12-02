@@ -229,12 +229,13 @@ func addTool[In any](srv *sdk.Server, t *sdk.Tool, fn func(context.Context, In) 
 
 // registerTools 註冊查詢、治理和用法指南工具。
 func (s *server) registerTools(srv *sdk.Server) {
+	s.registerMetricQuery(srv)
 	addTool(srv, &sdk.Tool{
 		Name: "get_usage_guide", Annotations: readOnly,
 		Description: "SemNexus 使用指南（入口）。第一次使用 SemNexus、或不確定該調哪個工具 / 怎麼傳參 / 怎麼處理結果時，\n" +
 			"先調用本工具。默認返回總覽（必須遵守的規則 + 工具地圖），再按任務讀取對應主題。",
 		InputSchema: object(map[string]*jsonschema.Schema{
-			"topic": withDefault(enumOf(prop("string", "overview=總覽與工具地圖；normalize=業務問題歸一化；sql=查數寫 SQL；"+
+			"topic": withDefault(enumOf(prop("string", "overview=總覽與工具地圖；normalize=業務問題歸一化；sql=執行發布指標；"+
 				"api=通過 API 查數；lookup=解釋術語；metamodel=指標與實體模型；curation=詞庫整理；parameters=參數約定與錯誤處理"), Topics...), "overview"),
 		}),
 	}, func(_ context.Context, in guideIn) (any, error) {
@@ -415,10 +416,10 @@ func (s *server) registerTools(srv *sdk.Server) {
 	addTool(srv, &sdk.Tool{
 		Name: "get_field_mapping", Annotations: readOnly,
 		Description: "取術語在數據集（表或 API）上的字段綁定與值映射。\n\n" +
-			"何時調用：歸一化完成、歧義已確認，準備寫 SQL 或調 API，且需要限定到某個數據集時。\n" +
+			"何時調用：歸一化完成、歧義已確認，核對模型來源或準備調 API，且需要限定到某個數據集時。\n" +
 			"返回：[{term_id, field_bindings[{dataset, field, kind, role, expression, filter, location?,\n" +
 			"json_path?, api?}], value_mappings[{dataset, field, kind, operator, values, ...}]}]。\n" +
-			"kind=table/view 按 get_usage_guide('sql') 寫 SQL；kind=api 按 get_usage_guide('api') 組裝接口調用。\n" +
+			"指標取數請使用 query_metric；kind=api 按 get_usage_guide('api') 組裝接口調用。\n" +
 			"只能使用這裡返回的表 / 接口、字段、表達式和過濾條件。",
 		InputSchema: object(map[string]*jsonschema.Schema{
 			"release":  optional("string", releaseDesc),
@@ -446,7 +447,7 @@ func (s *server) registerTools(srv *sdk.Server) {
 	addTool(srv, &sdk.Tool{
 		Name: "get_dataset", Annotations: readOnly,
 		Description: "查看一個數據集的結構：表的全部列（類型、主鍵、註釋），或 API 的方法、路徑、參數與響應字段。\n\n" +
-			"何時調用：寫 SQL 需要綁定之外的關聯鍵 / 分區字段；調 API 前確認必填參數、枚舉值和響應路徑。\n" +
+			"何時調用：核對已登記的數據集與關聯字段；調 API 前確認必填參數、枚舉值和響應路徑。\n" +
 			"返回：{ref, kind, description, api?{method, path, base_url, auth_mode?, auth?,\n" +
 			"request_content_type?, response_types?}, fields[{name, type, description,\n" +
 			"location?, json_path?, required?, primary_key?, enum?}]}。只包含當前仍存在的字段。\n" +

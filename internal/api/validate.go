@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -96,6 +97,14 @@ func (b *body) pattern(key string, required bool, re *regexp.Regexp) *string {
 		b.fail(key, "格式不正確（%s）", re.String())
 	}
 	return s
+}
+
+// createCode 保留呼叫端指定的公開編碼。省略時依資源種類產生可在並行建立時安全使用的永久識別碼。
+func (b *body) createCode(prefix string, pattern *regexp.Regexp) string {
+	if b.has("code") {
+		return deref(b.pattern("code", true, pattern))
+	}
+	return prefix + "_" + strings.ToLower(rand.Text()[:16])
 }
 
 // enum 讀取必須屬於給定集合的字符串字段。

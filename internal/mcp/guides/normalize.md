@@ -28,4 +28,4 @@
 → `normalize_text(text="上個月大客的 GMV 掉了多少？", domain="ecommerce")`
 → 上個月 = 2026-11-01~2026-11-30；大客 = 高價值客戶（`dim_customer.customer_level IN ('VIP3','VIP4')`）；
   GMV = 成交總額（`SUM(dws_trade_d.gmv_amt)`，過濾 `order_status <> 'CANCEL'`）；掉了多少 = 環比變化
-→ 全部 accepted，若要查數：綁定是表字段看 `sql` 指南，是 API 字段看 `api` 指南。
+→ 全部 accepted，若要查數：分析指標依 `sql` 指南使用 `query_metric`，是 API 字段看 `api` 指南。

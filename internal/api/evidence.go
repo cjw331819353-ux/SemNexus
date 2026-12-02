@@ -1,13 +1,17 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"strconv"
+	"strings"
+
 	"github.com/cjw331819353-ux/SemNexus/internal/app"
 	"github.com/cjw331819353-ux/SemNexus/internal/domain"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"net/http"
-	"strconv"
-	"strings"
 )
 
 // metricBaseline 登記人工核對的量值、容差與時間範圍，供後續查詢比較。
@@ -21,10 +25,14 @@ func (s *Server) metricBaseline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	scope, _ := b.value("scope", true).(map[string]any)
-	expected, good := b.value("expected", true).(float64)
-	tol, number := b.value("tolerance", true).(float64)
-	if !good || !number || tol < 0 || len(scope) == 0 {
+	var scope map[string]any
+	scopeDecoder := json.NewDecoder(bytes.NewReader(b.m["scope"]))
+	scopeDecoder.UseNumber()
+	scopeErr := scopeDecoder.Decode(&scope)
+	expected, tol := json.Number(b.m["expected"]), json.Number(b.m["tolerance"])
+	_, good := new(big.Rat).SetString(string(expected))
+	tolerance, number := new(big.Rat).SetString(string(tol))
+	if scopeErr != nil || len(scope) == 0 || !good || !number || tolerance.Sign() < 0 {
 		writeError(w, r, domain.Invalid("請提供非空範圍、數值基準與非負容差"))
 		return
 	}

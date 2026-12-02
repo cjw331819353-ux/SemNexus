@@ -8,7 +8,7 @@ import (
 
 // 用法指南 —— 「怎麼調用、怎麼用、怎麼傳參」的唯一事實來源（薄 Skills + 厚 MCP）。
 //
-// Skill 只告訴下游 Agent「有 SemNexus、先調 get_usage_guide」，其餘工作流、參數約定、
+// Skill 提供 SemNexus 工具與指南入口，詳細工作流、參數約定、
 // 結果處理規則都在 guides/*.md 中維護，並通過四個渠道暴露：
 //   - MCP server instructions（初始化時下發的摘要）
 //   - 工具 get_usage_guide(topic)
@@ -18,7 +18,7 @@ import (
 // 修改用法時只改 guides/*.md；guides_test.go 會校驗其中引用的工具名都真實存在。
 
 // GuideVersion 指南版本，隨內容更新。
-const GuideVersion = "2026-12-01"
+const GuideVersion = "2026-12-02"
 
 //go:embed guides/*.md
 var guideFiles embed.FS
@@ -38,7 +38,7 @@ var guideMeta = []Guide{
 		Related: []string{"normalize", "sql", "api", "lookup", "metamodel", "curation", "parameters"}},
 	{Topic: "normalize", Title: "業務問題歸一化", Summary: "黑話 / 口語 → 標準術語 → 字段 / 時間範圍",
 		Related: []string{"sql", "api", "parameters"}},
-	{Topic: "sql", Title: "查數與寫 SQL", Summary: "只用平台登記的綁定組裝 SQL",
+	{Topic: "sql", Title: "執行發布指標", Summary: "使用 query_metric 取得數值、口徑與證據",
 		Related: []string{"normalize", "api", "parameters"}},
 	{Topic: "api", Title: "通過 API 查數", Summary: "用 API 綁定組裝接口調用、讀取響應字段",
 		Related: []string{"normalize", "sql", "parameters"}},
@@ -72,7 +72,7 @@ const ServerInstructions = "SemNexus：企業業務黑話 / 口語 → 標準術
 	"首次使用或不確定怎麼調用時，先調用 get_usage_guide（默認 overview），按任務再讀 " +
 	"normalize / sql / api / lookup / metamodel / curation / parameters 指南。\n" +
 	"核心規則：業務口語先 normalize_text；needs_confirmation 必須問用戶；unmatched 不臆測；" +
-	"寫 SQL / 調 API 只用返回的綁定；suggest_alias 需審核才生效。"
+	"指標取數使用 query_metric，調 API 依已登記綁定；suggest_alias 需審核才生效。"
 
 // RenderGuide 渲染一個主題：標題 + 正文 + 相關指南。
 func RenderGuide(topic string) string {

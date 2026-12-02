@@ -95,7 +95,7 @@ func (s *Server) createTerm(w http.ResponseWriter, r *http.Request) {
 	in := app.TermCreate{
 		Domain:     deref(b.str("domain", true, false, 0, 0)),
 		Subject:    b.str("subject", false, true, 0, 0),
-		Code:       deref(b.pattern("code", true, domain.TermCodePattern)),
+		Code:       b.createCode("term", domain.TermCodePattern),
 		Name:       deref(b.str("name", true, false, 1, 256)),
 		NameEn:     b.str("name_en", false, true, 0, 0),
 		TermType:   deref(b.enum("term_type", true, domain.TermTypes)),

@@ -1,11 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"time"
+
 	"github.com/cjw331819353-ux/SemNexus/internal/connectors"
 	"github.com/cjw331819353-ux/SemNexus/internal/domain"
 	"github.com/jackc/pgx/v5"
-	"time"
 )
 
 // Evidence 保存有範圍與觀察時間的驗證結果，每次執行都追加獨立紀錄。
@@ -22,6 +25,14 @@ type Evidence struct {
 	Actor     string         `json:"produced_by"`
 	At        time.Time      `json:"produced_at"`
 	ExpiresAt *time.Time     `json:"expires_at"`
+}
+
+// UnmarshalJSON 保留歷史證據中期望值、實測值與群組數字的精度，讓重讀與初次執行一致。
+func (e *Evidence) UnmarshalJSON(raw []byte) error {
+	type storedEvidence Evidence
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	return d.Decode((*storedEvidence)(e))
 }
 
 // recordEvidence 在同一事務中寫入結果與範圍的摘要，供查詢與最新狀態共同引用。
@@ -47,7 +58,8 @@ func (s *Service) EvidenceHistory(ctx context.Context, tx pgx.Tx, kind string, i
 			return nil, domain.Forbidden("受限屬性的取值證據需要 reviewer 權限")
 		}
 	}
-	rows, err := tx.Query(ctx, "SELECT to_jsonb(e) FROM semantic_evidence e WHERE subject_kind=$1 AND subject_id=$2 ORDER BY id DESC", kind, id)
+	actor := domain.RequestPrincipal(ctx)
+	rows, err := tx.Query(ctx, "SELECT to_jsonb(e) FROM semantic_evidence e WHERE subject_kind=$1 AND subject_id=$2 AND (evidence_type NOT IN('metric_query','metric_baseline_check') OR produced_by=$3 OR $4) ORDER BY id DESC", kind, id, actor.Name, actor.Has("reviewer"))
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +71,7 @@ func (s *Service) EvidenceHistory(ctx context.Context, tx pgx.Tx, kind string, i
 }
 
 // MetricBaseline 將人工基準綁定到明確的指標版本，保留每次登記的作者與內容摘要。
-func (s *Service) MetricBaseline(ctx context.Context, tx pgx.Tx, p domain.Principal, ref string, scope map[string]any, expected, tolerance float64) (*Evidence, error) {
+func (s *Service) MetricBaseline(ctx context.Context, tx pgx.Tx, p domain.Principal, ref string, scope map[string]any, expected, tolerance json.Number) (*Evidence, error) {
 	id, err := s.ResolveTermRef(ctx, tx, ref, "metric")
 	if err != nil {
 		return nil, err
@@ -67,6 +79,21 @@ func (s *Service) MetricBaseline(ctx context.Context, tx pgx.Tx, p domain.Princi
 	t, err := s.GetTerm(ctx, tx, id)
 	if err != nil {
 		return nil, err
+	}
+	if release, ok := scope["release"].(string); ok && release != "" {
+		rid, err := s.termReleaseID(ctx, tx, release, ref)
+		if err != nil {
+			return nil, err
+		}
+		t, err = s.newModelReader(ctx, tx, rid).term(id)
+		if err != nil {
+			return nil, err
+		}
+		var pinned string
+		if err = tx.QueryRow(ctx, "SELECT d.code||'@'||r.tag FROM semantic_release r JOIN business_domain d ON d.id=r.domain_id WHERE r.id=$1", rid).Scan(&pinned); err != nil {
+			return nil, err
+		}
+		scope["release"] = pinned
 	}
 	e := &Evidence{Type: "metric_baseline", Kind: "metric", Subject: id, Version: &t.Version, State: "recorded", Scope: scope, Result: map[string]any{"expected": expected, "tolerance": tolerance}}
 	return e, recordEvidence(ctx, tx, p, e)

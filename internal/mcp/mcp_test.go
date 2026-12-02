@@ -160,7 +160,7 @@ func router(r recorded) (int, any) {
 }
 
 var allTools = []string{"get_usage_guide", "list_domains", "normalize_text", "search_terms", "resolve_terms",
-	"get_term", "explain_metric", "explain_rule", "get_semantic_model", "get_entity_model", "get_field_mapping", "get_dataset", "submit_feedback", "suggest_alias", "extract_glossary_candidates"}
+	"get_term", "explain_metric", "explain_rule", "get_semantic_model", "query_metric", "get_entity_model", "get_field_mapping", "get_dataset", "submit_feedback", "suggest_alias", "extract_glossary_candidates"}
 
 func TestToolsRegistered(t *testing.T) {
 	cs, _ := connect(t, router, "ecommerce")
@@ -378,7 +378,7 @@ func TestGuideToolAndResource(t *testing.T) {
 		}
 	}
 	res, err := cs.ReadResource(context.Background(), &sdk.ReadResourceParams{URI: "semnexus://guide/sql"})
-	if err != nil || !strings.Contains(res.Contents[0].Text, "get_field_mapping") {
+	if err != nil || !strings.Contains(res.Contents[0].Text, "query_metric") {
 		t.Fatalf("指南資源錯誤：%v", err)
 	}
 	if len(b.list()) != 0 {
@@ -402,7 +402,7 @@ func TestPromptsAndInstructions(t *testing.T) {
 		}
 	}
 	got, err := cs.GetPrompt(context.Background(), &sdk.GetPromptParams{Name: "write_sql", Arguments: map[string]string{"question": "GMV"}})
-	if err != nil || !strings.Contains(got.Messages[0].Content.(*sdk.TextContent).Text, "查數與寫 SQL") {
+	if err != nil || !strings.Contains(got.Messages[0].Content.(*sdk.TextContent).Text, "query_metric") {
 		t.Fatalf("write_sql prompt 錯誤：%v", err)
 	}
 	if !strings.Contains(ServerInstructions, "get_usage_guide") || !strings.Contains(cs.InitializeResult().Instructions, "get_usage_guide") {

@@ -6699,6 +6699,86 @@
       }
      }
     }
+   },
+   "get": {
+    "tags": [
+     "語義元模型"
+    ],
+    "summary": "搜尋變更批次",
+    "operationId": "list_change_sets",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 50
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0
+      }
+     },
+     {
+      "in": "query",
+      "name": "state",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "open",
+        "in_review",
+        "approved",
+        "rejected",
+        "withdrawn"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "依建立時間由新至舊排列",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "required": [
+           "code",
+           "summary",
+           "state"
+          ],
+          "properties": {
+           "code": {
+            "type": "string"
+           },
+           "summary": {
+            "type": "string"
+           },
+           "state": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/v1/change-sets/{code}": {
@@ -6993,6 +7073,127 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "/api/v1/metrics:query": {
+   "post": {
+    "tags": [
+     "分析語義執行"
+    ],
+    "summary": "執行固定發布的指標並比對獨立基準",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/QuerySpec"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "分組結果、發布、口徑及證據",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MetricQueryResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "受限屬性需要 reviewer"
+     },
+     "409": {
+      "description": "來源漂移或實測基數衝突"
+     },
+     "422": {
+      "description": "查詢未通過模型契約"
+     },
+     "503": {
+      "description": "來源無法執行或逾時"
+     }
+    },
+    "operationId": "queryMetric"
+   }
+  },
+  "/api/v1/metrics/{ref}/baselines/{id}:verify": {
+   "post": {
+    "tags": [
+     "分析語義執行"
+    ],
+    "operationId": "verifyMetricBaseline",
+    "summary": "依獨立基準的期間、參數與群組重算指標",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "指標的 domain:code 或 ID"
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "description": "metric_baseline 證據編號"
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "補足舊基準的模型"
+         },
+         "release": {
+          "type": "string",
+          "description": "補足舊基準的模型發布"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "分組結果、發布、口徑及證據",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MetricQueryResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "受限屬性需要 reviewer"
+     },
+     "409": {
+      "description": "來源漂移或實測基數衝突"
+     },
+     "422": {
+      "description": "查詢未通過模型契約"
+     },
+     "503": {
+      "description": "來源無法執行或逾時"
+     },
+     "404": {
+      "description": "找不到該指標的有效基準"
      }
     }
    }
@@ -7293,7 +7494,8 @@
       "title": "Code",
       "examples": [
        "dw_pg"
-      ]
+      ],
+      "description": "永久編碼。省略時由系統產生，匯入清單或外部對應需要固定編碼時可指定。"
      },
      "name": {
       "type": "string",
@@ -7372,7 +7574,6 @@
     },
     "type": "object",
     "required": [
-     "code",
      "name",
      "kind"
     ],
@@ -7880,7 +8081,8 @@
       "title": "Code",
       "examples": [
        "ecommerce"
-      ]
+      ],
+      "description": "永久編碼。省略時由系統產生，匯入清單或外部對應需要固定編碼時可指定。"
      },
      "name": {
       "type": "string",
@@ -7916,7 +8118,6 @@
     },
     "type": "object",
     "required": [
-     "code",
      "name"
     ],
     "title": "DomainCreate"
@@ -9159,7 +9360,8 @@
       "title": "Code",
       "examples": [
        "trade"
-      ]
+      ],
+      "description": "永久編碼。省略時由系統產生，匯入清單或外部對應需要固定編碼時可指定。"
      },
      "name": {
       "type": "string",
@@ -9201,7 +9403,6 @@
     },
     "type": "object",
     "required": [
-     "code",
      "name"
     ],
     "title": "SubjectCreate"
@@ -9523,6 +9724,10 @@
        }
       ],
       "title": "Created By"
+     },
+     "term_name": {
+      "type": "string",
+      "description": "建議所對應的術語名稱"
      }
     },
     "type": "object",
@@ -9758,7 +9963,8 @@
       "title": "Code",
       "examples": [
        "gmv"
-      ]
+      ],
+      "description": "永久編碼。省略時由系統產生，匯入清單或外部對應需要固定編碼時可指定。"
      },
      "name": {
       "type": "string",
@@ -9920,7 +10126,6 @@
     "type": "object",
     "required": [
      "domain",
-     "code",
      "name",
      "term_type"
     ],
@@ -12440,6 +12645,11 @@
      },
      "expected_hash": {
       "type": "string"
+     },
+     "name": {
+      "type": "string",
+      "readOnly": true,
+      "description": "術語名稱"
      }
     }
    },
@@ -12498,6 +12708,288 @@
       "type": "string"
      }
     }
+   },
+   "QueryDimension": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string",
+      "description": "唯一合法選項由發布自動推導；有多種業務口徑時請指定。"
+     },
+     "attr": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "attr"
+    ],
+    "additionalProperties": false
+   },
+   "QueryFilter": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string",
+      "description": "唯一合法選項由發布自動推導；有多種業務口徑時請指定。"
+     },
+     "attr": {
+      "type": "string"
+     },
+     "op": {
+      "type": "string",
+      "enum": [
+       "eq",
+       "ne",
+       "gt",
+       "ge",
+       "lt",
+       "le",
+       "in",
+       "not_in",
+       "like",
+       "between",
+       "is_null",
+       "not_null"
+      ]
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "type": [
+        "string",
+        "number",
+        "boolean"
+       ]
+      },
+      "maxItems": 100
+     }
+    },
+    "required": [
+     "attr",
+     "op"
+    ],
+    "additionalProperties": false
+   },
+   "QueryOrder": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string",
+      "description": "唯一合法選項由發布自動推導；有多種業務口徑時請指定。"
+     },
+     "attr": {
+      "type": "string"
+     },
+     "desc": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "attr"
+    ],
+    "additionalProperties": false
+   },
+   "QueryRange": {
+    "type": "object",
+    "properties": {
+     "start": {
+      "type": "string",
+      "format": "date"
+     },
+     "end": {
+      "type": "string",
+      "format": "date"
+     }
+    },
+    "required": [
+     "start",
+     "end"
+    ],
+    "additionalProperties": false
+   },
+   "QuerySpec": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string",
+      "description": "唯一合法選項由發布自動推導；有多種業務口徑時請指定。"
+     },
+     "metric": {
+      "type": "string"
+     },
+     "release": {
+      "type": "string"
+     },
+     "dimensions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QueryDimension"
+      },
+      "maxItems": 8
+     },
+     "filters": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QueryFilter"
+      },
+      "maxItems": 32
+     },
+     "time_range": {
+      "$ref": "#/components/schemas/QueryRange"
+     },
+     "order_by": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QueryOrder"
+      },
+      "maxItems": 8
+     },
+     "parameters": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "object",
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean"
+        ]
+       }
+      }
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 100
+     }
+    },
+    "required": [
+     "metric"
+    ],
+    "additionalProperties": false
+   },
+   "QueryRow": {
+    "type": "object",
+    "properties": {
+     "dimensions": {
+      "type": "array",
+      "items": {}
+     },
+     "value": {
+      "type": [
+       "number",
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "dimensions",
+     "value"
+    ],
+    "additionalProperties": false
+   },
+   "QueryAsset": {
+    "type": "object",
+    "properties": {
+     "ref": {
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "kind": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ref",
+     "id",
+     "version",
+     "kind"
+    ],
+    "additionalProperties": false
+   },
+   "MetricQueryResult": {
+    "type": "object",
+    "properties": {
+     "query_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "model": {
+      "type": "string"
+     },
+     "metric": {
+      "type": "string"
+     },
+     "release": {
+      "type": "string"
+     },
+     "release_hash": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "source": {
+      "type": "string"
+     },
+     "dialect": {
+      "type": "string"
+     },
+     "dimensions": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/QueryDimension"
+      }
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QueryRow"
+      }
+     },
+     "truncated": {
+      "type": "boolean"
+     },
+     "definition": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "assets": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QueryAsset"
+      }
+     },
+     "evidence": {
+      "$ref": "#/components/schemas/Evidence"
+     },
+     "baseline_checks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Evidence"
+      }
+     }
+    },
+    "required": [
+     "query_id",
+     "release",
+     "rows",
+     "evidence",
+     "baseline_checks"
+    ],
+    "additionalProperties": false
    }
   }
  }

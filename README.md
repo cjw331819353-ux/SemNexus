@@ -46,6 +46,8 @@ curl -s localhost:8000/api/v1/normalize \
 
 `make seed` 也會建立 `ecommerce@demo-v1`。可用 `GET /api/v1/metrics/ecommerce:pay_amount_30d/explain?release=ecommerce@demo-v1` 查看近三十天支付金額的度量、規則、時間週期與物理字段。[電商元模型與查詢示例](docs/11-semantic-metamodel.md#8-電商演示模型) · [管理端建模與發布](docs/10-web-console.md#元模型操作)
 
+啟用的銷售模型發布為 `ecommerce@demo-v2`。透過 `POST /api/v1/metrics:query` 或 MCP 的 `query_metric` 查詢 `ecommerce:sales_model`，可取得銷售額、依收貨或門店城市分組的結果，以及獨立基準的比對證據。[分析語義執行層與查詢示例](docs/13-analysis-execution.md)
+
 ## 接入物理數據源（數據綁定層）
 
 支持 **MySQL、StarRocks、Oracle** 三種數據庫與 **OpenAPI** 接口。`make seed` 已演示完整流程：註冊 MySQL 數據源 `demo_dw`（Compose 的 `warehouse`）與 OpenAPI 數據源 `trade_api` → 同步表結構 / 接口 → 導入映射清單 [`scripts/demo/bindings.yaml`](scripts/demo/bindings.yaml)。接入自己的數據源：

@@ -14,6 +14,7 @@ type ChangeItem struct {
 	Term int64   `json:"term_id"`
 	Kind string  `json:"change_kind"`
 	Hash *string `json:"expected_hash"`
+	Name string  `json:"name,omitempty"`
 }
 
 // ChangeSet 是以單次交易核准的有序工作項目。
@@ -24,6 +25,24 @@ type ChangeSet struct {
 	State   string       `json:"state"`
 	Hash    *string      `json:"manifest_hash"`
 	Items   []ChangeItem `json:"items"`
+}
+
+// ChangeSummary 是供批次選單使用的識別資料，不會載入或鎖定成員。
+type ChangeSummary struct {
+	Code    string `json:"code"`
+	Summary string `json:"summary"`
+	State   string `json:"state"`
+}
+
+// ListChanges 依建立順序分頁並以字面子字串比對摘要及編碼。
+func (s *Service) ListChanges(ctx context.Context, tx pgx.Tx, search, state string, limit, offset int) ([]ChangeSummary, error) {
+	rows, err := tx.Query(ctx, `SELECT code,summary,state FROM change_set
+		WHERE ($2 = '' OR state = $2) AND (strpos(lower(code),lower($1))>0 OR strpos(lower(summary),lower($1))>0)
+		ORDER BY id DESC LIMIT $3 OFFSET $4`, search, state, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ChangeSummary])
 }
 
 // Review 是含審核摘要的不可變歷史。
@@ -61,7 +80,8 @@ func loadChange(ctx context.Context, tx pgx.Tx, code string) (*ChangeSet, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, "SELECT term_id,change_kind,expected_hash FROM change_set_item WHERE change_set_id=$1 ORDER BY term_id", g.ID)
+	rows, err := tx.Query(ctx, `SELECT i.term_id,i.change_kind,i.expected_hash,t.name FROM change_set_item i
+		JOIN term t ON t.id=i.term_id WHERE i.change_set_id=$1 ORDER BY i.term_id`, g.ID)
 	if err != nil {
 		return nil, err
 	}

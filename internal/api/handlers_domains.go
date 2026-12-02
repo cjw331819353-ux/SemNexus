@@ -35,7 +35,7 @@ func (s *Server) createDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := app.DomainCreate{
-		Code: deref(b.pattern("code", true, domain.CodePattern)), Name: deref(b.str("name", true, false, 1, 128)),
+		Code: b.createCode("domain", domain.CodePattern), Name: deref(b.str("name", true, false, 1, 128)),
 		Description: b.str("description", false, true, 0, 0), Owner: b.str("owner", false, true, 0, 0),
 	}
 	if err := b.err(); err != nil {
@@ -125,7 +125,7 @@ func (s *Server) createSubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := app.SubjectCreate{
-		Code: deref(b.pattern("code", true, domain.CodePattern)), Name: deref(b.str("name", true, false, 1, 128)),
+		Code: b.createCode("subject", domain.CodePattern), Name: deref(b.str("name", true, false, 1, 128)),
 		ParentCode: b.str("parent_code", false, true, 0, 0), Description: b.str("description", false, true, 0, 0),
 	}
 	if v := b.integer("sort_order", false, false); v != nil {

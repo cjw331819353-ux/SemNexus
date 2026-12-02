@@ -69,6 +69,8 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 |---|---|
 | `POST /hierarchies/{ref}:verify`、`POST /field-bindings/{id}:verify` | writer 取得一子一父或欄位樣本的驗證證據。範圍、結果與摘要可從 `GET /evidence?subject_kind=…&subject_id=…` 查詢。 |
 | `POST /terms/{ref}/value-mappings:verify` | 按來源欄位統計映射覆蓋率、未映射值及出現次數。`suggest=true` 可把候選值送審。 |
+| `POST /metrics/{ref}/baselines/{id}:verify` | 依基準登記直接重算並寫回證據。舊登記可補足模型與發布。 |
+| `POST /metrics:query` | 依已發布模型與角色矩陣執行指標，返回固定發布、分組值、口徑與基準證據。見[執行層](13-analysis-execution.md)。 |
 | `POST /metrics/{ref}/baselines` | 在 `scope` 指定期間或條件，提供 `expected` 和非負的 `tolerance` 登記期望值。 |
 | `POST /metamodel:import?change_set=代碼` | 原子匯入清單並把草稿與待審修訂加入同一批次。`dry_run=true` 回傳試跑結果。 |
 | `POST /change-sets`、`GET /change-sets/{code}` | 建立或補充批次，讀取成員的變更類型與摘要。writer 可用 `:submit` 或 `:withdraw`，reviewer 可用 `:approve` 或 `:reject`，動作接受 `comment`。 |
@@ -116,7 +118,7 @@ Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個�
 |-------|------|
 | `overview` | SemNexus 是什麼、5 條必須遵守的規則、工具地圖、主題索引 |
 | `normalize` | 業務問題歸一化流程、按 status 處理結果、返回結構、示例 |
-| `sql` | 寫 SQL 的口徑約束、值映射 → WHERE 的轉換表、環比同比、SQL 約定 |
+| `sql` | 以發布模型選擇角色、執行 `query_metric`、解讀結果與基準證據 |
 | `api` | 用 API 綁定組裝接口調用：參數填充、時間參數、按 json_path 讀取響應 |
 | `metamodel` | 指標計算依賴、實體模型、有效維度與指定發布 |
 | `lookup` | 解釋術語的檢索方法與回答格式 |
@@ -148,7 +150,8 @@ Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個�
 | `explain_rule` | 讀 | 展開門檻與解釋模板，`parameters` 可覆寫聲明的參數 |
 | `get_semantic_model` | 讀 | 取得角色路徑與指標、維度、操作矩陣 |
 | `get_entity_model` | 讀 | 已發布實體的主鍵、屬性、關係與相關指標、規則 |
-| `get_field_mapping` | 讀 | 寫 SQL / 調 API 用的綁定（帶 `kind`，API 另帶 location / json_path / method / path） |
+| `query_metric` | 讀來源、追加證據 | 依 QuerySpec 執行固定發布的指標，取得分組結果、口徑及基準比對 |
+| `get_field_mapping` | 讀 | 核對欄位 / 調 API 用的綁定（帶 `kind`，API 另帶 location / json_path / method / path） |
 | `get_dataset` | 讀 | 表結構或 API 的方法、路徑、參數與響應字段 |
 | `extract_glossary_candidates` | 讀 | 長文本挖掘未登記黑話，並給出最相近的已有術語（編排多次 normalize + search） |
 | `submit_feedback` | 寫（低風險） | 用戶確認 / 糾正 |
@@ -171,7 +174,7 @@ Go 實現，基於官方 MCP Go SDK（`modelcontextprotocol/go-sdk`），單個�
 | Prompt | 參數 | 內容 |
 |--------|------|------|
 | `answer_business_question` | question, domain | 問題 + `normalize` 指南 |
-| `write_sql` | question, domain, dataset | 問題 + `normalize` + `sql` 指南 |
+| `write_sql` | question, domain, dataset | 經 `normalize` 選擇模型與角色，再由 `query_metric` 執行指標 |
 | `query_via_api` | question, domain | 問題 + `normalize` + `api` 指南 |
 | `explain_term` | term, domain | `lookup` 指南 |
 | `curate_glossary` | source_description, domain | `curation` 指南 |

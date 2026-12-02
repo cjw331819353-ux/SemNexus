@@ -126,7 +126,7 @@ func registerPrompts(srv *sdk.Server) {
 	})
 
 	addPrompt(srv, &sdk.Prompt{
-		Name: "write_sql", Description: "把業務問題寫成 SQL，只使用 SemNexus 登記的口徑。",
+		Name: "write_sql", Description: "依已發布的模型執行指標並取得數值、口徑與證據。",
 		Arguments: []*sdk.PromptArgument{promptArg("question", "用戶需求", true), promptArg("domain", "業務域 code（可空）", false),
 			promptArg("dataset", "目標數據集（可空）", false)},
 	}, func(a map[string]string) string {
@@ -135,7 +135,7 @@ func registerPrompts(srv *sdk.Server) {
 			ds = "\n目標數據集：" + a["dataset"]
 		}
 		return "用戶需求：" + a["question"] + "\n" + domainLine(a["domain"]) + ds + "\n\n" +
-			"第一步按此指南歸一化：\n\n" + RenderGuide("normalize") + "\n\n第二步按此指南寫 SQL：\n\n" + RenderGuide("sql")
+			"第一步按此指南歸一化：\n\n" + RenderGuide("normalize") + "\n\n第二步選定模型及角色並調用 query_metric：\n\n" + RenderGuide("sql")
 	})
 
 	addPrompt(srv, &sdk.Prompt{

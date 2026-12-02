@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -260,6 +261,18 @@ func (c *Condition) Walk(fn func(leaf *Condition, path string) error, path strin
 // ValueFits 判斷條件取值是否符合屬性的數據類型（like 只允許字符串）。
 // JSON 數字解碼為 float64；integer 要求是整數；date / datetime 接受 ISO 8601 字符串。
 func ValueFits(dataType, op string, v any) bool {
+	if n, ok := v.(json.Number); ok {
+		if dataType == "integer" {
+			_, err := n.Int64()
+			return op != "like" && err == nil
+		}
+		f, err := n.Float64()
+		if err != nil {
+			return false
+		}
+		v = f
+	}
+
 	if op == "like" {
 		_, ok := v.(string)
 		return ok && dataType == "string"

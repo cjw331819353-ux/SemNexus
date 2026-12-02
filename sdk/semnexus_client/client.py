@@ -137,6 +137,14 @@ class SemNexusClient:
         """依 id 或 domain:code 展開指標，所有依賴沿用指定發布。"""
         return self.request("GET", f"/metrics/{ref}/explain", params=_clean({"release": release}))
 
+    def query_metric(self, model: str | None = None, metric: str | None = None, **spec: Any) -> dict:
+        """查單一指標可傳 metric= 或單一位置引數。原本的 (model, metric) 呼叫同樣適用。"""
+        if metric is None:
+            metric, model = model, None
+        if not metric:
+            raise ValueError("請提供指標")
+        return self.request("POST", "/metrics:query", json=_clean({"model": model, "metric": metric, **spec}))
+
     def get_entity_model(self, ref: int | str, *, release: str | None = None) -> dict:
         """讀取已發布實體的主鍵、屬性、關係和相關指標。"""
         return self.request(
@@ -208,12 +216,19 @@ class SemNexusClient:
         )
 
     # ---------- 管理 ----------
-    def create_domain(self, code: str, name: str, **kw: Any) -> dict:
-        return self.request("POST", "/domains", json={"code": code, "name": name, **kw})
+    def create_domain(self, code: str | None = None, name: str | None = None, **kw: Any) -> dict:
+        """可只傳名稱建立業務域；既有 (code, name) 呼叫保留自訂永久編碼。"""
+        if name is None:
+            name, code = code, None
+        return self.request("POST", "/domains", json=_clean({"code": code, "name": name, **kw}))
 
     def create_subject(
-        self, domain: str, code: str, name: str, parent_code: str | None = None, **kw: Any
+        self, domain: str, code: str | None = None, name: str | None = None,
+        parent_code: str | None = None, **kw: Any
     ) -> dict:
+        """可在所選業務域依名稱新增子分類，提供編碼時沿用外部識別。"""
+        if name is None:
+            name, code = code, None
         return self.request(
             "POST",
             f"/domains/{domain}/subjects",

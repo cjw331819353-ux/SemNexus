@@ -1,3 +1,5 @@
+SET NAMES utf8mb4;
+
 -- M5 的訂單明細用於演示訂單粒度、買家關聯及支付口徑。既有演示庫也可重複執行。
 CREATE TABLE IF NOT EXISTS dw.dwd_order (
   order_id BIGINT PRIMARY KEY,
@@ -22,8 +24,14 @@ CREATE TABLE IF NOT EXISTS dw.inventory (id BIGINT PRIMARY KEY, stock_day DATE, 
 INSERT IGNORE INTO dw.dwd_order VALUES (91001, 901, 'PAID', 100, '2026-01-01 12:00:00'), (91002, 901, 'DONE', 200, '2026-01-02 11:00:00');
 INSERT IGNORE INTO dw.order_extension VALUES (91001,1,1,1,30,60,0),(91002,2,1,2,45,90,10);
 INSERT IGNORE INTO dw.dim_customer VALUES (901,'VIP3','2024-01-01');
-INSERT IGNORE INTO dw.dim_region VALUES (1,'江苏','苏州'),(2,'浙江','杭州');
+-- 只修復先前用 latin1 客戶端寫入的演示文字，保留另行編輯過的名稱。
+INSERT INTO dw.dim_region VALUES (1,'江苏','苏州'),(2,'浙江','杭州') AS seed
+ON DUPLICATE KEY UPDATE
+ province=IF(BINARY dim_region.province=BINARY CONVERT(CONVERT(CAST(seed.province AS BINARY) USING latin1) USING utf8mb4),seed.province,dim_region.province),
+ city=IF(BINARY dim_region.city=BINARY CONVERT(CONVERT(CAST(seed.city AS BINARY) USING latin1) USING utf8mb4),seed.city,dim_region.city);
 INSERT IGNORE INTO dw.dim_store VALUES (1,2);
-INSERT IGNORE INTO dw.dim_product VALUES (1,'服饰'),(2,'食品');
+INSERT INTO dw.dim_product VALUES (1,'服饰'),(2,'食品') AS seed
+ON DUPLICATE KEY UPDATE
+ category=IF(BINARY dim_product.category=BINARY CONVERT(CONVERT(CAST(seed.category AS BINARY) USING latin1) USING utf8mb4),seed.category,dim_product.category);
 INSERT IGNORE INTO dw.dim_date VALUES ('2026-01-01',2026,'2026-01'),('2026-01-02',2026,'2026-01');
 INSERT IGNORE INTO dw.inventory VALUES (1,'2026-01-01',30),(2,'2026-01-02',25);

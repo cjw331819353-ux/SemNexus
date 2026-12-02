@@ -1,6 +1,6 @@
 -- 演示用「物理數倉」（MySQL 8.4）：兩個庫 dw、crm 模擬被接入的業務數據庫。
 -- 由 docker-compose 的 warehouse 服務在首次初始化時執行（/docker-entrypoint-initdb.d）。
--- 平台只用只讀賬號 semnexus_ro 讀取 information_schema，不讀業務數據。
+-- 平台以唯讀帳號 semnexus_ro 讀取目錄、驗證欄位與執行已發布的指標。
 SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS dw  DEFAULT CHARACTER SET utf8mb4;

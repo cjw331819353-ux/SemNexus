@@ -6,8 +6,35 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"net/http"
+	"slices"
 	"strings"
 )
+
+// listChanges 以名稱或編碼搜尋批次，讓交接審核的成員可直接從目錄開啟。
+func (s *Server) listChanges(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireRole(w, r, "reader"); !ok {
+		return
+	}
+	limit, err := queryInt(r, "limit", 50, 1, 200)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	offset, err := queryInt(r, "offset", 0, 0, 1<<31-1)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	state := r.URL.Query().Get("state")
+	if state != "" && !slices.Contains([]string{"open", "in_review", "approved", "rejected", "withdrawn"}, state) {
+		writeError(w, r, domain.Invalid("無效的審核批次狀態"))
+		return
+	}
+	out, err := tx(s, r, func(t pgx.Tx) ([]app.ChangeSummary, error) {
+		return s.svc.ListChanges(r.Context(), t, r.URL.Query().Get("q"), state, limit, offset)
+	})
+	respond(w, r, 200, out, err)
+}
 
 // putChange 建立或補充開放批次，依原子寫入返回完整成員清單。
 func (s *Server) putChange(w http.ResponseWriter, r *http.Request) {

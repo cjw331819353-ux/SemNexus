@@ -58,7 +58,7 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := app.DataSourceCreate{
-		Code: deref(b.pattern("code", true, domain.CodePattern)), Name: deref(b.str("name", true, false, 1, 128)),
+		Code: b.createCode("source", domain.CodePattern), Name: deref(b.str("name", true, false, 1, 128)),
 		Kind: deref(b.enum("kind", true, domain.SourceKinds)), Description: b.str("description", false, true, 0, 0),
 		Domain: b.str("domain", false, true, 0, 0), Config: b.object("config", false),
 		CredentialRef: b.str("credential_ref", false, true, 0, 0),

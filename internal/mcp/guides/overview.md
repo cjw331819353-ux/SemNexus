@@ -6,7 +6,7 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 1. 用戶問題含業務指標、客戶 / 商品分層、內部縮寫、相對時間時，回答 / 查數 / 寫 SQL 之前先調用 `normalize_text`。
 2. `status = needs_confirmation` 的項必須向用戶確認後才能繼續；確認後調用 `submit_feedback`。
 3. `unmatched` 中的詞不要臆測含義，請用戶解釋。
-4. 寫 SQL / 調 API 只使用工具返回的綁定（表字段或 API 參數 / 響應字段）、表達式、過濾條件和值映射，不要自己猜字段名或接口。
+4. 指標取數使用 `query_metric`，並向用戶提供實際發布與證據。業務 API 的參數與響應字段依已登記的綁定。
 5. `suggest_alias` 只產生待審建議，不會立即生效，要如實告訴用戶。
 
 ## 工具地圖
@@ -18,7 +18,8 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 | 查某個詞是什麼意思、口徑是什麼 | `search_terms` → `get_term` |
 | 指標的計算依賴、限定條件或實體的屬性與關聯鍵 | `get_semantic_model`、`explain_rule` 與 `explain_metric`、`get_entity_model` |
 | 已有詞語列表，批量解析 | `resolve_terms` |
-| 寫 SQL / 調 API 前取某數據集上的綁定 | `get_field_mapping` |
+| 依模型角色查詢指標與基準比對 | `query_metric` |
+| 核對資料集上的欄位與 API 綁定 | `get_field_mapping` |
 | 查看表結構或 API 的方法、路徑、參數、響應字段 | `get_dataset` |
 | 用戶確認 / 糾正了解析結果 | `submit_feedback` |
 | 用戶解釋了一個新黑話 | `suggest_alias` |
@@ -26,7 +27,7 @@ SemNexus 是企業語義管理平台，維護「業務黑話 / 口語 → 標準
 
 ## 按任務閱讀詳細指南
 - `normalize`：業務問題歸一化的完整流程與結果處理
-- `sql`：查數 / 寫 SQL 的口徑約束與 SQL 約定
+- `sql`：按發布模型執行指標並解讀證據
 - `api`：通過 API 綁定組裝接口調用（參數填充、讀取響應字段）
 - `lookup`：解釋術語的檢索方法與回答格式
 - `curation`：詞庫整理（挖掘黑話、去重、提交建議、導入模板）

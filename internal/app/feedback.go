@@ -28,6 +28,7 @@ type SuggestionOut struct {
 	ID        int64   `json:"id"`
 	Alias     string  `json:"alias"`
 	TermID    int64   `json:"term_id"`
+	TermName  string  `json:"term_name"`
 	Domain    *string `json:"domain"`
 	AliasType string  `json:"alias_type"`
 	Reason    *string `json:"reason"`
@@ -51,13 +52,13 @@ type FeedbackOut struct {
 	SuggestionID *int64 `json:"suggestion_id"`
 }
 
-const suggestionSelect = `SELECT s.id, s.alias_text, s.term_id, d.code, s.alias_type, s.reason, s.source, s.status, s.created_by
-	FROM alias_suggestion s LEFT JOIN business_domain d ON d.id = s.scope_domain_id`
+const suggestionSelect = `SELECT s.id, s.alias_text, s.term_id, d.code, s.alias_type, s.reason, s.source, s.status, s.created_by, t.name
+	FROM alias_suggestion s JOIN term t ON t.id=s.term_id LEFT JOIN business_domain d ON d.id = s.scope_domain_id`
 
 // scanSuggestion 讀取一行建議。
 func scanSuggestion(row pgx.Row) (*SuggestionOut, error) {
 	x := &SuggestionOut{}
-	err := row.Scan(&x.ID, &x.Alias, &x.TermID, &x.Domain, &x.AliasType, &x.Reason, &x.Source, &x.Status, &x.CreatedBy)
+	err := row.Scan(&x.ID, &x.Alias, &x.TermID, &x.Domain, &x.AliasType, &x.Reason, &x.Source, &x.Status, &x.CreatedBy, &x.TermName)
 	return x, err
 }
 

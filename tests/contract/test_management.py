@@ -392,8 +392,8 @@ def test_suggestions_and_feedback(api, ids):
     )
 
     _is_problem(api.reader.get(f"{V1}/suggestions"), 403)
-    pending = {s["id"] for s in ok(api.writer.get(f"{V1}/suggestions"))}
-    assert {s1["id"], s2["id"]} <= pending
+    pending = {s["id"]: s["term_name"] for s in ok(api.writer.get(f"{V1}/suggestions"))}
+    assert pending[s1["id"]] == pending[s2["id"]] == t["name"]
 
     _is_problem(api.writer.post(f"{V1}/suggestions/{s1['id']}:accept"), 403)
     assert ok(api.reviewer.post(f"{V1}/suggestions/{s2['id']}:reject"))["status"] == "rejected"
@@ -429,3 +429,29 @@ def test_suggestions_and_feedback(api, ids):
         api.reader.post(f"{V1}/feedback", json={"query_id": q["query_id"], "accepted": True}), 201
     )
     assert fb["id"] and fb["suggestion_id"] is None
+
+
+def test_generated_codes_survive_renames(api):
+    """建立時省略編碼即可串接四種資源，更名後既有引用仍可讀取。"""
+    domain = ok(api.admin.post(f"{V1}/domains", json={"name": "目錄驗證"}), 201)["code"]
+    root = f"{V1}/domains/{domain}"
+    subject = ok(api.writer.post(root + "/subjects", json={"name": "子分類"}), 201)
+    terms = [
+        ok(api.writer.post(f"{V1}/terms", json={
+            "name": "同名術語", "term_type": "concept", "domain": domain, "subject": subject["path"]
+        }), 201) for _ in range(2)
+    ]
+    assert terms[0]["code"] != terms[1]["code"]
+    ref = f"{V1}/terms/{terms[0]['id']}"
+    assert ok(api.writer.patch(ref, json={"name": "新名稱"}))["code"] == terms[0]["code"]
+    assert ok(api.reader.get(ref))["subject"] == subject["path"]
+    src = ok(api.admin.post(f"{V1}/datasources", json={
+        "name": "接口驗證", "kind": "openapi",
+        "config": {"spec": {"openapi": "3.0.3", "info": {"title": "測試", "version": "1"},
+                            "paths": {"/health": {"get": {"operationId": "health",
+                                "responses": {"200": {"description": "ok"}}}}}}}
+    }), 201)
+    assert ok(api.writer.post(f"{V1}/datasources/{src['code']}:sync"))["status"] == "success"
+    assert ok(api.reader.get(f"{V1}/datasets", params={"source": src["code"]}))[0]["name"] == "health"
+    for bad in ("", None, "Bad-Code"):
+        assert api.admin.post(f"{V1}/domains", json={"name": "格式校驗", "code": bad}).status_code == 422

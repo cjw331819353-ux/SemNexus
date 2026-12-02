@@ -35,7 +35,11 @@ func (s *Service) sourceConnector(ctx context.Context, tx pgx.Tx, p *profileTarg
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.Connector.(*connectors.SQLConnector), b.Secrets, nil
+	sqlc, ok := b.Connector.(*connectors.SQLConnector)
+	if !ok {
+		return nil, b.Secrets, domain.Conflict("來源已變更為非 SQL 類型")
+	}
+	return sqlc, b.Secrets, nil
 }
 
 // observeColumn 從目錄中的單一欄位讀取有上限的樣本，對 missing、空來源及 API 記錄確切狀態。

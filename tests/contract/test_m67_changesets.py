@@ -16,10 +16,20 @@ def test_release_workflow(api, ids):
         "metrics": [{"code": "orders_count", "name": "訂單數", "kind": "atomic", "aggregation": "count", "measure": "key"},
                     {"code": "valid_count", "name": "有效訂單", "kind": "derived", "base": "orders_count", "modifiers": ["valid"]}]}
     r = ok(api.writer.post(f"{V}/metamodel:import", json=model, params={"change_set": code}))
-    assert len(r["change_set"]["items"]) == 5
+    queue = f"{V}/change-sets"
+    assert ok(api.reader.get(queue, params={"state": "open", "q": code, "limit": 1}))[0]["code"] == code
+    assert ok(api.reader.get(queue, params={"q": code, "offset": 1})) == []
+    assert api.reader.get(queue, params={"state": "invalid"}).status_code == 422
+    batch = r["change_set"]
+    assert batch["summary"].startswith(f"匯入 {d} 元模型 · 訂單")
+    assert {item["name"] for item in batch["items"]} == {"訂單", "訂單編號", "有效", "訂單數", "有效訂單"}
+    assert any(item["code"] == code for item in ok(api.reader.get(queue, params={"q": f"{d} 元模型 · 訂單"})))
     count = next(row["id"] for row in r["items"] if row["code"] == "orders_count")
     t, group = f"{V}/terms/{count}", f"{V}/change-sets/{code}"
     assert ok(api.writer.post(group+":submit"))["state"] == "in_review"
+    assert ok(api.reader.get(queue, params={"state": "open", "q": code})) == []
+    assert ok(api.reader.get(queue, params={"state": "in_review", "q": code}))[0]["code"] == code
+    assert api.reader.post(group+":approve").status_code == 403
     assert api.reviewer.post(t+":approve").status_code == 409
     ok(api.writer.patch(t, json={"name": "訂單筆數"}))
     assert ok(api.reader.get(group))["state"] == "open"
