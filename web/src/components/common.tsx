@@ -118,3 +118,18 @@ export function ValueMappingLine({ v }: { v: ValueMapping }) {
 export function fmtTime(s: string | null | undefined): string {
   return s ? new Date(s).toLocaleString("zh-TW", { hour12: false }) : "—";
 }
+
+/** 展開包住無效欄位的選填區塊，讓使用者可以直接看到並修正第一個錯誤。 */
+export function revealFormErrors() {
+  requestAnimationFrame(() => {
+    const errors = document.querySelectorAll<HTMLElement>(".ant-form-item-has-error");
+    for (const error of errors) {
+      let section = error.closest("details");
+      while (section) {
+        section.open = true;
+        section = section.parentElement?.closest("details") ?? null;
+      }
+    }
+    errors[0]?.querySelector<HTMLElement>("input, textarea, [role=combobox]")?.focus();
+  });
+}

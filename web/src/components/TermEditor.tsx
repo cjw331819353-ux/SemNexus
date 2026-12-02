@@ -3,9 +3,9 @@ import { useState } from "react";
 import { api } from "../api/client";
 import { editableSpec, type InputSpec } from "../api/metamodel";
 import type { Term, TermType } from "../api/types";
-import { DomainSelect, SubjectSelect } from "./DomainSelect";
-import { ErrorAlert, TERM_TYPE_TEXT } from "./common";
-import { ModelFields } from "./ModelFields";
+import { DomainSelect, SubjectSelect, useDomains } from "./DomainSelect";
+import { ErrorAlert, TERM_TYPE_TEXT, revealFormErrors } from "./common";
+import { ModelFields, requiredModelSpec } from "./ModelFields";
 import { Impact } from "./TermVersions";
 
 type EditorValues = Pick<
@@ -29,6 +29,7 @@ export interface NewTerm {
   domain?: string;
   type?: TermType;
   entity?: string;
+  subject?: string;
 }
 
 /** 共用新建與修訂表單。已發布術語從待審預覽開始編輯，只送出使用者變更的字段。 */
@@ -49,11 +50,14 @@ export default function TermEditor({
   const [form] = Form.useForm<EditorValues>();
   const type = Form.useWatch("term_type", form) ?? term?.term_type ?? defaults?.type ?? "metric";
   const domain = Form.useWatch("domain", form) ?? term?.domain ?? defaults?.domain;
+  const domains = useDomains();
+  const hasSubjects = !!domains.data?.find((d) => d.code === domain)?.subjects?.length;
+  const fixedIdentity = !!(term || defaults?.entity);
   const initial = term?.spec
     ? editableSpec(term.spec)
     : defaults?.entity
       ? { kind: "identifier", entity: defaults.entity }
-      : null;
+      : requiredModelSpec(term?.term_type ?? defaults?.type);
   const [spec, setSpec] = useState<InputSpec | null>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -92,7 +96,9 @@ export default function TermEditor({
         saved = await api.patch<Term>(`/terms/${term.id}`, patch);
       } else {
         saved = await api.post<Term>("/terms", {
-          ...fields, scope,
+          ...fields,
+          code: fields.code || undefined,
+          scope,
           spec: spec ?? undefined,
           aliases: (v.aliases ?? []).map((text) => ({ text })),
         });
@@ -125,77 +131,95 @@ export default function TermEditor({
                 scope_json: term.scope ? JSON.stringify(term.scope, null, 2) : "",
                 change_note: note,
               }
-            : { term_type: type, domain }
+            : { term_type: defaults?.type ?? "metric", domain: defaults?.domain, subject: defaults?.subject }
         }
         onFinish={save}
+        onFinishFailed={revealFormErrors}
       >
         {term && <Impact id={term.id} />}
         <ErrorAlert error={error} />
+        {fixedIdentity && (
+          <p className="muted">
+            {domain} · {TERM_TYPE_TEXT[type]}
+            {term ? " · " + term.code : " · " + defaults?.entity}
+          </p>
+        )}
+        <Form.Item label="標準名稱" name="name" rules={[{ required: true, whitespace: true }]}>
+          <Input autoFocus />
+        </Form.Item>
         <div className="model-fields">
-          <Form.Item label="業務域" name="domain" rules={[{ required: true }]}>
-            {term ? (
-              <Input disabled />
-            ) : (
-              <DomainSelect onChange={() => form.setFieldValue("subject", undefined)} />
-            )}
+          <Form.Item hidden={fixedIdentity} label="業務域" name="domain" rules={[{ required: true }]}>
+            <DomainSelect onChange={() => form.setFieldValue("subject", undefined)} />
           </Form.Item>
-          <Form.Item label="主題域" name="subject">
-            <SubjectSelect domain={domain} />
-          </Form.Item>
-          <Form.Item label="標準名稱" name="name" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item
-            label="編碼"
-            name="code"
-            rules={[{ required: true, pattern: /^[a-z][a-z0-9_.]*$/, message: "請輸入小寫編碼" }]}
-          >
-            <Input disabled={!!term} />
-          </Form.Item>
-          <Form.Item label="類型" name="term_type" rules={[{ required: true }]}>
+          <Form.Item hidden={fixedIdentity} label="類型" name="term_type" rules={[{ required: true }]}>
             <Select
-              disabled={!!term}
               options={Object.entries(TERM_TYPE_TEXT).map(([value, label]) => ({ value, label }))}
-              onChange={() => setSpec(null)}
+              onChange={(next) => setSpec(requiredModelSpec(next))}
             />
           </Form.Item>
-          <Form.Item label="負責人" name="owner">
-            <Input />
-          </Form.Item>
-          <Form.Item label="治理負責人" name="steward">
-            <Input maxLength={128} />
-          </Form.Item>
-          <Form.Item label="外部 IRI" name="external_iri">
-            <Input />
-          </Form.Item>
-          <Form.Item label="生效日" name="valid_from">
-            <Input type="date" />
-          </Form.Item>
-          <Form.Item label="到期日" name="valid_to">
-            <Input type="date" />
-          </Form.Item>
-          <Form.Item label="標籤" name="tags">
-            <Select mode="tags" open={false} />
-          </Form.Item>
-          <Form.Item label="適用與排除範圍（JSON）" name="scope_json">
-            <Input.TextArea autoSize placeholder='{"applicable":"已付款訂單"}' />
-          </Form.Item>
-          <Form.Item label="英文名" name="name_en">
-            <Input />
-          </Form.Item>
-          {!term && (
-            <Form.Item label="別名 / 黑話" name="aliases">
-              <Select mode="tags" open={false} placeholder="輸入後按 Enter" />
+          {(hasSubjects || term?.subject) && (
+            <Form.Item label="主題域" name="subject">
+              <SubjectSelect domain={domain} />
             </Form.Item>
           )}
         </div>
         <Form.Item label="定義" name="definition">
           <Input.TextArea autoSize={{ minRows: 2 }} />
         </Form.Item>
-        <Form.Item label="口徑說明" name="formula">
-          <Input />
-        </Form.Item>
-        <ModelFields type={type} value={spec} onChange={setSpec} />
+        {!term && (
+          <Form.Item label="別名 / 黑話" name="aliases">
+            <Select mode="tags" open={false} placeholder="輸入後按 Enter" />
+          </Form.Item>
+        )}
+
+        <ModelFields
+          type={type}
+          value={spec}
+          entity={defaults?.entity}
+          termId={term?.id}
+          onChange={setSpec}
+        />
+        <details className="form-options">
+          <summary>其他名稱、口徑與治理資料</summary>
+          <div className="model-fields">
+            {!term && (
+              <Form.Item
+                label="自訂編碼"
+                name="code"
+                rules={[{ pattern: /^[a-z][a-z0-9_.]{0,127}$/, message: "請使用小寫英數、點或底線" }]}
+              >
+                <Input placeholder="留空自動產生" />
+              </Form.Item>
+            )}
+            <Form.Item label="口徑說明" name="formula">
+              <Input />
+            </Form.Item>
+            <Form.Item label="負責人" name="owner">
+              <Input />
+            </Form.Item>
+            <Form.Item label="治理負責人" name="steward">
+              <Input maxLength={128} />
+            </Form.Item>
+            <Form.Item label="外部 IRI" name="external_iri">
+              <Input />
+            </Form.Item>
+            <Form.Item label="生效日" name="valid_from">
+              <Input type="date" />
+            </Form.Item>
+            <Form.Item label="到期日" name="valid_to">
+              <Input type="date" />
+            </Form.Item>
+            <Form.Item label="標籤" name="tags">
+              <Select mode="tags" open={false} />
+            </Form.Item>
+            <Form.Item label="適用與排除範圍（JSON）" name="scope_json">
+              <Input.TextArea autoSize placeholder='{"applicable":"已付款訂單"}' />
+            </Form.Item>
+            <Form.Item label="英文名" name="name_en">
+              <Input />
+            </Form.Item>
+          </div>
+        </details>
         {term?.status === "published" && (
           <Form.Item label="修訂說明" name="change_note">
             <Input.TextArea autoSize={{ minRows: 2 }} />

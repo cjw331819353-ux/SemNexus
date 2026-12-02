@@ -1,3 +1,4 @@
+import { revealFormErrors } from "./common";
 import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { App, Button, Checkbox, ConfigProvider, Form, Input, InputNumber, Modal, Radio, Select } from "antd";
 import yaml from "js-yaml";
@@ -99,7 +100,7 @@ function initialValues(source?: DataSource) {
     schemas: config.schemas ?? (config.schema ? [config.schema] : []),
     dsn_ref: source?.kind === "sql" ? source.credential_ref : undefined,
     bearer_ref: source?.kind === "openapi" ? source.credential_ref : undefined,
-    spec_mode: Array.isArray(config.endpoints) || !source ? "manual" : config.spec ? "inline" : "url",
+    spec_mode: Array.isArray(config.endpoints) ? "manual" : config.spec ? "inline" : "url",
     endpoints: endpointDrafts(config.endpoints),
     headers: rowsOf(config.headers as Record<string, string> | undefined),
     auth_mode: auth ? "exchange" : source?.kind === "openapi" && source.credential_ref ? "bearer" : "headers",
@@ -274,14 +275,14 @@ export function SourceForm({
 }: {
   source?: DataSource;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (created?: DataSource) => void;
 }) {
   const { message } = App.useApp();
   const [form] = Form.useForm<SourceValues>();
   const [saving, setSaving] = useState(false);
   const kind = Form.useWatch("kind", form) ?? source?.kind ?? "sql";
   const sqlMode = Form.useWatch("sql_mode", form) ?? "fields";
-  const specMode = Form.useWatch("spec_mode", form) ?? "manual";
+  const specMode = Form.useWatch("spec_mode", form) ?? "url";
   const authMode = Form.useWatch("auth_mode", form);
   const tokenMethod = Form.useWatch("token_method", form) ?? "POST";
   const driver: Driver = Form.useWatch("driver", form) ?? "mysql";
@@ -301,6 +302,7 @@ export function SourceForm({
         sync_interval_minutes: values.sync_interval_minutes ?? null,
         credential_ref: credential || null,
       };
+      let created: DataSource | undefined;
       if (source) {
         const changes: Config = Object.fromEntries(
           Object.entries(fields).filter(([key, value]) => source[key as keyof typeof fields] !== value),
@@ -309,10 +311,10 @@ export function SourceForm({
         if (Object.keys(patch).length) changes.config_patch = patch;
         if (Object.keys(changes).length) await api.patch(`/datasources/${source.code}`, changes);
       } else {
-        await api.post("/datasources", { ...fields, code: values.code, kind: values.kind, config });
+        created = await api.post<DataSource>("/datasources", { ...fields, code: values.code || undefined, kind: values.kind, config });
       }
-      message.success(source ? "數據源設定已儲存" : "數據源已建立，可測試連線或同步元數據");
-      onSaved();
+      message.success(source ? "數據源設定已儲存" : "數據源已建立，正在首次同步");
+      onSaved(created);
     } catch (e) {
       message.error(errorText(e));
     } finally {
@@ -327,7 +329,7 @@ export function SourceForm({
       width={760}
       onCancel={onClose}
       onOk={() => form.submit()}
-      okText={source ? "儲存" : "建立"}
+      okText={source ? "儲存" : "建立並同步"}
       confirmLoading={saving}
       styles={{ body: { maxHeight: "68dvh", overflowY: "auto" } }}
     >
@@ -340,17 +342,11 @@ export function SourceForm({
           layout="vertical"
           initialValues={initialValues(source)}
           onFinish={save}
-          onFinishFailed={({ errorFields }) => {
-            if (errorFields.some((field) => field.name[0] === "endpoints")) {
-              document.querySelectorAll<HTMLDetailsElement>(".endpoint-details").forEach((section) => {
-                section.open = true;
-              });
-            }
-          }}
+          onFinishFailed={revealFormErrors}
         >
-          <Form.Item name="kind" label="類型">
+          {source && <p className="muted">{source.kind === "sql" ? "SQL 數據庫" : "API 接口"} · {source.code}</p>}
+          <Form.Item name="kind" label="類型" hidden={!!source}>
             <Radio.Group
-              disabled={!!source}
               optionType="button"
               options={[
                 { value: "sql", label: "SQL 數據庫" },
@@ -362,13 +358,7 @@ export function SourceForm({
             <Form.Item name="name" label="名稱" rules={[{ required: true, whitespace: true, max: 128 }]}>
               <Input placeholder="銷售數據" />
             </Form.Item>
-            <Form.Item
-              name="code"
-              label="編碼"
-              rules={[{ required: true, pattern: /^[a-z][a-z0-9_]{0,63}$/ }]}
-            >
-              <Input disabled={!!source} placeholder="sales" />
-            </Form.Item>
+
           </div>
           {kind === "sql" ? (
             <>
@@ -411,13 +401,6 @@ export function SourceForm({
                       <Input placeholder="db.example.com" />
                     </Form.Item>
                     <Form.Item
-                      name="port"
-                      label="連接埠（Port）"
-                      rules={[{ type: "integer", min: 1, max: 65535 }]}
-                    >
-                      <InputNumber min={1} max={65535} placeholder={`預設 ${ports[driver]}`} />
-                    </Form.Item>
-                    <Form.Item
                       name="username"
                       label="使用者名稱（Username）"
                       rules={[{ required: true, whitespace: true }]}
@@ -430,6 +413,14 @@ export function SourceForm({
                   </div>
                 </>
               )}
+              <details className="form-options"><summary>連接埠與同步範圍</summary>
+                {sqlMode === "fields" && (<Form.Item
+                      name="port"
+                      label="連接埠（Port）"
+                      rules={[{ type: "integer", min: 1, max: 65535 }]}
+                    >
+                      <InputNumber min={1} max={65535} placeholder={`預設 ${ports[driver]}`} />
+                    </Form.Item>)}
               <Form.Item name="schemas" label="Schema" extra="可輸入多個 Schema，留空使用資料庫預設值。">
                 <Select
                   mode="tags"
@@ -445,16 +436,16 @@ export function SourceForm({
                 <Form.Item name="exclude" label="排除表（通配）">
                   <Select mode="tags" open={false} placeholder="tmp_*" />
                 </Form.Item>
-              </div>
+              </div></details>
             </>
           ) : (
             <>
               <Form.Item name="spec_mode" label="接口定義方式">
                 <Radio.Group
                   options={[
-                    { value: "manual", label: "手動配置" },
                     { value: "url", label: "從網址匯入 OpenAPI" },
                     { value: "inline", label: "貼上 OpenAPI 文件" },
+                    { value: "manual", label: "手動配置" },
                   ]}
                 />
               </Form.Item>
@@ -498,6 +489,7 @@ export function SourceForm({
                   </Form.Item>
                 </>
               )}
+              <details className="form-options" open={source?.config.auth || source?.credential_ref || source?.config.headers ? true : undefined}><summary>認證與請求標頭</summary>
               <RequestFields label="共用請求標頭（Headers）" />
               <Form.Item name="auth_mode" label="認證方式">
                 <Radio.Group
@@ -566,9 +558,18 @@ export function SourceForm({
                   )}
                 </>
               )}
+              </details>
             </>
           )}
+          <details className="form-options"><summary>識別、業務域與定時同步</summary>
           <div className="source-form-grid">
+            {!source && <Form.Item
+              name="code"
+              label="編碼"
+              rules={[{ pattern: /^[a-z][a-z0-9_]{0,63}$/ }]}
+            >
+              <Input placeholder="sales" />
+            </Form.Item>}
             <Form.Item name="domain" label="預設業務域">
               <DomainSelect allowClear />
             </Form.Item>
@@ -579,7 +580,7 @@ export function SourceForm({
             >
               <InputNumber min={5} placeholder="留空只手動同步" />
             </Form.Item>
-          </div>
+          </div></details>
         </Form>
       </ConfigProvider>
     </Modal>

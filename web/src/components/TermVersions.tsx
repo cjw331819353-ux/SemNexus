@@ -62,7 +62,7 @@ export function TermVersions({ id }: { id: number }) {
   const [base, setBase] = useState<number>();
   const version = chosen ?? list.data?.[0]?.version;
   const older = list.data?.find((v) => version !== undefined && v.version < version)?.version;
-  const from = base ?? older;
+  const from = base ?? older ?? list.data?.find((v) => v.version !== version)?.version;
   const snap = useQuery(
     () => (version ? api.get<Version & { snapshot: unknown }>(`/terms/${id}/versions/${version}`) : null),
     [id, version],
@@ -84,7 +84,7 @@ export function TermVersions({ id }: { id: number }) {
           <Space wrap>
             <label>
               檢視版本{" "}
-              <Select
+              {options.length === 1 ? `v${version}` : <Select
                 aria-label="檢視版本"
                 value={version}
                 options={options}
@@ -92,17 +92,17 @@ export function TermVersions({ id }: { id: number }) {
                   setChosen(v);
                   setBase(undefined);
                 }}
-              />
+              />}
             </label>
             {options.length > 1 && (
               <label>
                 對照版本{" "}
-                <Select
+                {options.length === 2 ? `v${from}` : <Select
                   aria-label="對照版本"
                   value={from}
                   options={options.filter((v) => v.value !== version)}
                   onChange={setBase}
-                />
+                />}
               </label>
             )}
           </Space>

@@ -60,11 +60,11 @@ body,
 .card-grid {
   display: grid;
   gap: var(--gap);
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   align-items: stretch;
 }
 .card-grid.wide {
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
 }
 .card-grid > * {
   height: 100%;
@@ -86,7 +86,7 @@ body,
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  padding: 20px;
+  padding: var(--pad);
 }
 
 /* 同一操作列：統一高度由 antd controlHeight 保證，這裡負責垂直居中與換行 */
@@ -288,6 +288,8 @@ body,
 
 /* 窄螢幕用抽屜導航，表格的橫向捲動限制在各自面板內。 */
 .mobile-menu-button { display: none; }
+.ant-table-wrapper { min-width: 0; max-width: 100%; }
+.ant-table-wrapper .ant-table-content { overflow-x: auto; }
 .model-stack > *, .relation-row > * { min-width: 0; }
 @media (max-width: 767px) {
   .console-sider { display: none; }
@@ -307,3 +309,9 @@ body,
 .entity-facts dt { color: var(--text-2); }
 .entity-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 550; }
 .model-filters > .ant-select { width: 100%; max-width: none; min-width: 0 !important; }
+
+.model-fields > .form-options { grid-column: 1 / -1; margin: 0; }
+.form-options { margin: 0 0 16px; min-width: 0; }
+.form-options > summary { width: fit-content; cursor: pointer; color: var(--primary); padding: 6px 0; }
+.form-options[open] > summary { margin-bottom: 12px; }
+.form-options > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

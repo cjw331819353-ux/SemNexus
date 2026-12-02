@@ -1,5 +1,5 @@
 import { BindingChecks } from "../components/BindingChecks";
-import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { PlusOutlined } from "@ant-design/icons";
 import {
   App,
   Button,
@@ -79,6 +79,7 @@ function TermDrawer({
   const [form] = Form.useForm();
   const info = useQuery(() => api.get<Term>(`/terms/${termId}`), [termId]);
   const t = info.data;
+  const ambiguous = Form.useWatch("ambiguous", form);
   const rev = useQuery(
     () => (t?.revision ? api.get<RevisionDetail>(`/terms/${termId}/revision`) : null),
     [termId, t?.revision],
@@ -114,6 +115,7 @@ function TermDrawer({
         action === "approve" || action === "reject" ? { comment: reviewNote } : undefined,
       );
       message.success("已更新狀態");
+      setReviewNote("");
       refresh();
     } catch (e) {
       message.error(errorText(e));
@@ -155,6 +157,7 @@ function TermDrawer({
                 message={`v${t.revision.base_version} 的${t.revision.status === "draft" ? "草稿修訂" : "待審修訂"}`}
               />
             )}
+            {canReview && state === "in_review" && <Input aria-label="術語審核意見" placeholder="審核意見（選填）" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} />}
             <Space wrap>
               {canWrite && t.status !== "deprecated" && state !== "in_review" && (
                 <Button disabled={!!t.revision && !rev.data} onClick={() => setEditing(true)}>
@@ -246,21 +249,19 @@ function TermDrawer({
                             ) : (
                               <Space size={4}>
                                 <Tag>草稿</Tag>
-                                <Button
-                                  disabled={!canReview}
+                                {canReview && <Button
                                   size="small"
                                   type="link"
                                   onClick={() => approveAlias(r.id)}
                                 >
                                   通過
-                                </Button>
+                                </Button>}
                               </Space>
                             ),
                         },
                       ]}
                     />
-                    <Form
-                      disabled={!canWrite}
+                    {canWrite && <Form
                       form={form}
                       layout="inline"
                       onFinish={addAlias}
@@ -270,7 +271,8 @@ function TermDrawer({
                       <Form.Item name="text" rules={[{ required: true, message: "請輸入別名" }]}>
                         <Input placeholder="新別名，如：流水" style={{ width: 180 }} />
                       </Form.Item>
-                      <Form.Item name="alias_type">
+                      <details className="form-options"><summary>別名類型、語言與適用範圍</summary>
+                      <Form.Item name="alias_type" label="別名類型">
                         <Select options={ALIAS_TYPES} style={{ width: 120 }} />
                       </Form.Item>
                       <Form.Item name="locale" label="語言">
@@ -279,18 +281,19 @@ function TermDrawer({
                       <Form.Item name="ambiguous" valuePropName="checked">
                         <Checkbox>多義</Checkbox>
                       </Form.Item>
-                      <Form.Item name="clarification">
+                      {ambiguous && <Form.Item name="clarification" preserve={false}>
                         <Input placeholder="澄清問題" />
-                      </Form.Item>
+                      </Form.Item>}
                       <Form.Item name="scope_domain">
                         <DomainSelect allowClear placeholder="全局" style={{ minWidth: 130 }} />
                       </Form.Item>
+                      </details>
                       <Form.Item>
                         <Button htmlType="submit" icon={<PlusOutlined />}>
                           添加
                         </Button>
                       </Form.Item>
-                    </Form>
+                    </Form>}
 
                     <Divider orientation="left" plain style={{ margin: 0 }}>
                       數據綁定
@@ -379,8 +382,7 @@ function TermDrawer({
                     writable={canWrite}
                     reviewer={canReview}
                     restricted={t.spec?.sensitivity === "restricted"}
-                    note={reviewNote}
-                    onNote={setReviewNote}
+                    hasMappings={!!ctx.data?.value_mappings.length || !!ctx.data?.field_bindings.length || ["attribute","dimension"].includes(t.term_type)}
                   />
                 ),
               },
@@ -437,12 +439,11 @@ export default function TermsPage({ role }: { role: Role }) {
       <PageHeader
         title="術語與黑話"
         desc="標準術語、別名（黑話 / 縮寫 / 口語）及其數據綁定"
-        extra={
+        extra={role !== "reader" &&
           <Button
-            disabled={role === "reader"}
             type="primary"
             icon={<PlusOutlined />}
-            onClick={() => setParams({ new: "metric", ...(domain ? { domain } : {}) })}
+            onClick={() => setParams({ new: type ?? "metric", ...(domain ? { domain } : {}) })}
           >
             新建術語
           </Button>
@@ -498,10 +499,11 @@ export default function TermsPage({ role }: { role: Role }) {
             setPage(1);
           }}
         />
-        <Button icon={<ReloadOutlined />} onClick={list.reload} />
+        {list.error && <Button onClick={list.reload}>重試</Button>}
       </div>
       <ErrorAlert error={list.error} />
       <Table<Term>
+        scroll={{ x: 700 }}
         rowKey="id"
         loading={list.loading}
         dataSource={list.data?.items ?? []}
@@ -512,6 +514,7 @@ export default function TermsPage({ role }: { role: Role }) {
           total: list.data?.total ?? 0,
           onChange: setPage,
           showSizeChanger: false,
+          hideOnSinglePage: true,
         }}
         columns={[
           {
@@ -519,7 +522,7 @@ export default function TermsPage({ role }: { role: Role }) {
             dataIndex: "name",
             render: (v, r) => (
               <Space direction="vertical" size={0}>
-                <b>{v}</b>
+                <Link to={`/terms?id=${r.id}`} onClick={(event) => event.stopPropagation()}>{v}</Link>
                 {r.name_en && <span className="muted">{r.name_en}</span>}
               </Space>
             ),
@@ -546,6 +549,7 @@ export default function TermsPage({ role }: { role: Role }) {
           defaults={{
             domain: params.get("domain") ?? domain,
             type: TYPE_OPTIONS.find((t) => t.value === params.get("new"))?.value as TermType | undefined,
+            subject: (params.get("domain") ?? domain) === domain ? subject : undefined,
             entity: params.get("entity") ?? undefined,
           }}
           onClose={() => setParams({})}

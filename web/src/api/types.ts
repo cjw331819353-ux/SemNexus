@@ -246,6 +246,7 @@ export interface DataSourceHealth {
 }
 
 export interface Suggestion {
+  term_name: string;
   id: number;
   alias: string;
   term_id: number;

@@ -85,7 +85,7 @@ export function packEndpoints(drafts: EndpointDraft[] = []): Endpoint[] {
     const endpoint: Endpoint = {
       method: draft.method,
       path: draft.path.trim(),
-      operation_id: draft.operation_id.trim(),
+      operation_id: draft.operation_id?.trim() || (draft.method + "_" + draft.path.trim().replace(/\{([^}]+)\}/g, "by_$1")).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/_+$/, "").slice(0, 256),
       summary: draft.summary,
       auth_mode: draft.auth_mode,
     };
@@ -217,25 +217,25 @@ function OperationFields({ index, remove }: { index: number; remove?: () => void
         </Form.Item>
       </div>
       <div className="source-form-grid">
-        <Form.Item
-          name={[index, "operation_id"]}
-          label="接口識別碼"
-          rules={[
-            {
-              required: true,
-              pattern: /^[A-Za-z0-9_][A-Za-z0-9._-]{0,255}$/,
-              message: "請填唯一的英數識別碼，可用底線、點與連字號",
-            },
-          ]}
-        >
-          <Input placeholder="getOrder" />
-        </Form.Item>
         <Form.Item name={[index, "summary"]} label="說明">
           <Input placeholder="例如 依訂單編號取得出貨狀態" />
         </Form.Item>
       </div>
       <details className="endpoint-details">
-        <summary>參數、認證、請求與回應</summary>
+        <summary>識別碼、參數、認證與回應</summary>
+        <Form.Item
+          name={[index, "operation_id"]}
+          label="接口識別碼"
+          rules={[
+            {
+              pattern: /^[A-Za-z0-9_][A-Za-z0-9._-]{0,255}$/,
+              message: "請填唯一的英數識別碼，可用底線、點與連字號",
+            },
+          ]}
+        >
+          <Input placeholder="依 HTTP 方法與路徑產生" />
+        </Form.Item>
+
         <Form.Item name={[index, "auth_mode"]} label="此接口的認證">
           <Select
             placeholder="沿用來源認證"
@@ -264,9 +264,7 @@ function OperationFields({ index, remove }: { index: number; remove?: () => void
                       <Input />
                     </Form.Item>
                     {op?.parameters?.[name]?.in === "path" ? (
-                      <Checkbox disabled checked>
-                        必填
-                      </Checkbox>
+                      <span>路徑必填</span>
                     ) : (
                       <Form.Item name={[name, "required"]} valuePropName="checked">
                         <Checkbox>必填</Checkbox>

@@ -76,14 +76,6 @@ function SignIn({ sso, activation, accept }: {
             rules={[{ required: true, message: "請輸入密碼" }, ...(activation ? [{ min: 12, message: "密碼至少需要 12 個字元" }] : [])]}>
             <Input.Password autoFocus={activation} autoComplete={activation ? "new-password" : "current-password"} />
           </Form.Item>
-          {activation && <Form.Item name="confirmation" label="確認新密碼" dependencies={["password"]}
-            rules={[{ required: true, message: "請再次輸入新密碼" }, ({ getFieldValue }) => ({
-              validator: async (_, value) => {
-                if (value && value !== getFieldValue("password")) throw new Error("兩次輸入的密碼不同");
-              },
-            })]}>
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>}
           <Button block type="primary" htmlType="submit" loading={busy === "local"} disabled={busy === "sso" || (activation && !token)}>
             {activation ? "設定密碼並登入" : "登入"}
           </Button>

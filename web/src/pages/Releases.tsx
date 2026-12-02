@@ -14,14 +14,14 @@ import {
   Table,
   Tag,
 } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useQuery } from "../api/hooks";
 import type { Ref, Release, ReleaseDiff, ReleaseItem } from "../api/metamodel";
 import { DomainSelect, useDomains } from "../components/DomainSelect";
 import { Changes } from "../components/TermVersions";
-import { ErrorAlert, PageHeader, TERM_TYPE_TEXT } from "../components/common";
+import { ErrorAlert, PageHeader, revealFormErrors, TERM_TYPE_TEXT } from "../components/common";
 
 /** 查看發布內凍結的術語快照；以指定發布讀取確保顯示當時的定義。 */
 function FrozenTerm({ term, release, onClose }: { term: Ref; release: string; onClose: () => void }) {
@@ -30,6 +30,114 @@ function FrozenTerm({ term, release, onClose }: { term: Ref; release: string; on
     <Modal open title={`${term.name} · ${release}`} width={720} footer={null} onCancel={onClose}>
       <ErrorAlert error={detail.error} />
       {detail.data != null && <pre className="model-json">{JSON.stringify(detail.data, null, 2)}</pre>}
+    </Modal>
+  );
+}
+
+const tagPattern = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/;
+
+/** 只在已使用的流水標籤中遞增，並保留自訂標籤與歷史命名格式。 */
+function nextReleaseTag(releases: Release[]) {
+  let n = 1;
+  const used = new Set(releases.map((r) => r.tag));
+  while (used.has("v" + n)) n++;
+  return "v" + n;
+}
+
+/** 開啟時自動預演，標籤或嚴格模式變更會重新核對；正式發布仍需審核者確認。 */
+function CreateRelease({
+  domain,
+  initialTag,
+  onClose,
+  onSaved,
+}: {
+  domain: string;
+  initialTag: string;
+  onClose: () => void;
+  onSaved: (release: Release) => void;
+}) {
+  const [form] = Form.useForm<{ tag: string; notes?: string }>();
+  const tag = Form.useWatch("tag", form) ?? initialTag;
+  const [strict, setStrict] = useState(false);
+  const [readyTag, setReadyTag] = useState(tag);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const root = "/domains/" + domain + "/releases";
+  useEffect(() => {
+    const timer = setTimeout(() => setReadyTag(tag), 250);
+    return () => clearTimeout(timer);
+  }, [tag]);
+  const preview = useQuery(
+    () =>
+      tagPattern.test(readyTag)
+        ? api.post<{ affected_terms: Ref[]; diff: ReleaseDiff }>(
+            root,
+            { tag: readyTag },
+            { dry_run: true, strict },
+          )
+        : null,
+    [root, readyTag, strict],
+  );
+  /** 以表單的確切標籤建立凍結快照，交由呼叫端選中返回的發布。 */
+  async function create(v: { tag: string; notes?: string }) {
+    setSaving(true);
+    setError(undefined);
+    try {
+      onSaved(await api.post<Release>(root, v, { strict }));
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <Modal
+      open
+      title={`建立 ${domain} 發布`}
+      okText="建立發布"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+    >
+      <Form
+        layout="vertical"
+        form={form}
+        initialValues={{ tag: initialTag }}
+        onFinish={create}
+        onFinishFailed={revealFormErrors}
+      >
+        <p>
+          發布標籤 <strong>{tag}</strong>
+        </p>
+        <ErrorAlert error={error ?? (readyTag === tag && preview.error)} />
+        {readyTag === tag && preview.data && !preview.loading && (
+          <Alert
+            type="info"
+            showIcon
+            message={`相對 ${preview.data.diff.from ?? "首次發布"} 影響 ${preview.data.affected_terms.length} 項`}
+            description={preview.data.affected_terms.map((t) => t.name).join("、")}
+          />
+        )}
+        {(readyTag !== tag || preview.loading) && <p role="status">正在預覽發布影響…</p>}
+        <Form.Item name="notes" label="發布說明（選填）">
+          <Input.TextArea maxLength={2000} />
+        </Form.Item>
+        <details className="form-options">
+          <summary>自訂標籤與綁定檢查</summary>
+          <Form.Item
+            name="tag"
+            label="標籤"
+            rules={[
+              { required: true, pattern: tagPattern, message: "請使用英數、點、底線或連字號，最多 64 字元" },
+            ]}
+          >
+            <Input />
+          </Form.Item>
+          <Checkbox checked={strict} onChange={(e) => setStrict(e.target.checked)}>
+            嚴格檢查綁定
+          </Checkbox>
+        </details>
+      </Form>
     </Modal>
   );
 }
@@ -44,7 +152,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
     () => (domain ? api.get<Release[]>(`/domains/${domain}/releases`) : null),
     [domain],
   );
-  const tag = params.get("tag") ?? releases.data?.[0]?.tag;
+  const tag = params.get("tag") ?? releases.data?.find((r) => r.current)?.tag ?? releases.data?.[0]?.tag;
   const from = params.get("from") ?? undefined;
   const root = `/domains/${domain}/releases`;
   const path = `${root}/${tag}`;
@@ -58,38 +166,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
   );
   const [frozen, setFrozen] = useState<Ref>();
   const [creating, setCreating] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [strict, setStrict] = useState(false);
-  const [preview, setPreview] = useState<{ affected_terms: Ref[]; diff: ReleaseDiff }>();
   const [error, setError] = useState<unknown>();
-  const [form] = Form.useForm<{ tag: string; notes?: string }>();
-  /** 收錄域內已發布術語與其依賴後，選中服務端回傳的標籤。 */
-  async function create(v: { tag: string; notes?: string }) {
-    setSaving(true);
-    setError(undefined);
-    try {
-      const r = await api.post<Release>(root + (strict ? "?strict=true" : ""), v);
-      setCreating(false);
-      form.resetFields();
-      releases.reload();
-      setParams({ domain: r.domain, tag: r.tag });
-      message.success(`已建立發布 ${r.ref}`);
-    } catch (e) {
-      setError(e);
-    } finally {
-      setSaving(false);
-    }
-  }
-  /** 預覽候選標籤並列出受影響的下游，確認後才建立正式發布。 */
-  async function previewRelease() {
-    try {
-      const v = await form.validateFields();
-      setPreview(await api.post(root + "?dry_run=true&strict=" + strict, v));
-      setError(undefined);
-    } catch (e) {
-      setError(e);
-    }
-  }
   /** 將選中的可用標籤設為目前口徑，重新載入列表與詳情。 */
   async function activate() {
     try {
@@ -134,7 +211,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
           reviewer && (
             <Button
               type="primary"
-              disabled={!domain}
+              disabled={!domain || !releases.data}
               icon={<PlusOutlined />}
               onClick={() => {
                 setError(undefined);
@@ -155,7 +232,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
             setParams(domain ? { domain } : {});
           }}
         />
-        {domain && (
+        {domain && (releases.data?.length ?? 0) > 1 && (
           <Select
             aria-label="發布標籤"
             className="ref-select"
@@ -208,7 +285,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
           <section className="panel model-stack">
             <div className="model-heading">
               <h2>發布差異</h2>
-              <Select
+              {((releases.data?.length ?? 0) > 2 || (releases.data?.length === 2 && (tag === releases.data[1].tag || !!from))) && <Select
                 aria-label="比較發布"
                 allowClear
                 placeholder="與上次發布比較"
@@ -217,7 +294,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
                   ?.filter((r) => r.tag !== tag)
                   .map((r) => ({ value: r.tag, label: r.tag }))}
                 onChange={(v) => setParams({ domain: d.domain, tag: d.tag, ...(v ? { from: v } : {}) })}
-              />
+              />}
             </div>
             {changes && (
               <>
@@ -226,7 +303,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
                 </span>
                 <Table
                   size="small"
-                  pagination={{ pageSize: 8, hideOnSinglePage: true }}
+                  pagination={{ pageSize: 8, hideOnSinglePage: true, showSizeChanger: false }}
                   rowKey={(r) => r.term.id}
                   dataSource={rows}
                   locale={{ emptyText: "術語版本相同" }}
@@ -238,7 +315,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
                   ]}
                 />
                 {changes.relation_changes?.length ? (
-                  <details open>
+                  <details>
                     <summary>實體關係差異（{changes.relation_changes.length}）</summary>
                     <Changes changes={changes.relation_changes} />
                   </details>
@@ -256,7 +333,7 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
               size="small"
               rowKey={(r) => r.term.id}
               dataSource={d.items}
-              pagination={{ pageSize: 10, hideOnSinglePage: true }}
+              pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
               columns={[
                 {
                   title: "名稱",
@@ -275,59 +352,8 @@ export default function Releases({ reviewer }: { reviewer: boolean }) {
           {frozen && <FrozenTerm term={frozen} release={d.ref} onClose={() => setFrozen(undefined)} />}
         </>
       )}
-      {creating && (
-        <Modal
-          open
-          title={`建立 ${domain} 發布`}
-          okText="建立發布"
-          onOk={() => form.submit()}
-          onCancel={() => {
-            setCreating(false);
-            setPreview(undefined);
-          }}
-          confirmLoading={saving}
-        >
-          <ErrorAlert error={error} />
-          <Form layout="vertical" form={form} onFinish={create} onValuesChange={() => setPreview(undefined)}>
-            <Form.Item
-              name="tag"
-              label="標籤"
-              rules={[
-                {
-                  required: true,
-                  pattern: /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/,
-                  message: "使用字母、數字、點、底線或連字號，最長 64 字元",
-                },
-              ]}
-            >
-              <Input placeholder="例如 2026.12" />
-            </Form.Item>
-            <Form.Item>
-              <Checkbox
-                checked={strict}
-                onChange={(e) => {
-                  setStrict(e.target.checked);
-                  setPreview(undefined);
-                }}
-              >
-                嚴格檢查綁定
-              </Checkbox>
-            </Form.Item>
-            <Form.Item>
-              <Button onClick={previewRelease}>預覽發布影響</Button>
-            </Form.Item>
-            {preview && (
-              <Alert
-                message={`相對 ${preview.diff.from ?? "首次發布"} 影響 ${preview.affected_terms.length} 項`}
-                description={preview.affected_terms.map((t) => t.name).join("、")}
-              />
-            )}
-            <Form.Item name="notes" label="發布說明">
-              <Input.TextArea maxLength={2000} />
-            </Form.Item>
-          </Form>
-        </Modal>
-      )}
+      {creating && domain && <CreateRelease domain={domain} initialTag={nextReleaseTag(releases.data ?? [])} onClose={() => setCreating(false)}
+        onSaved={(r) => {setCreating(false); releases.reload(); setParams({domain:r.domain, tag:r.tag}); message.success("已建立發布 " + r.ref);}} />}
     </div>
   );
 }

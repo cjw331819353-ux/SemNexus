@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Space, Table, Tag } from "antd";
+import { Alert, Button, Space, Table, Tag } from "antd";
 import { useState } from "react";
 import { api } from "../api/client";
 import { errorText, useQuery } from "../api/hooks";
@@ -17,15 +17,13 @@ export function BindingChecks({
   writable,
   reviewer,
   restricted,
-  note,
-  onNote,
+  hasMappings,
 }: {
   id: number;
   writable: boolean;
   reviewer: boolean;
   restricted: boolean;
-  note: string;
-  onNote: (s: string) => void;
+  hasMappings: boolean;
 }) {
   const fields = useQuery(
     () => (restricted && !reviewer ? null : api.get<Binding[]>(`/terms/${id}/field-bindings`)),
@@ -60,21 +58,20 @@ export function BindingChecks({
               { title: "欄位", dataIndex: "field" },
               { title: "優先序", dataIndex: "priority" },
               { title: "驗證狀態", render: (_, r) => <Tag>{r.verification_state}</Tag> },
-              {
+              ...(writable ? [{
                 title: "抽樣",
-                render: (_, r) => (
+                render: (_: unknown, r: Binding) => (
                   <Button
                     size="small"
-                    disabled={!writable}
                     onClick={() => verify(`/field-bindings/${r.id}:verify`)}
                   >
                     驗證
                   </Button>
                 ),
-              },
+              }] : []),
             ]}
           />
-          {writable && (
+          {writable && hasMappings && (
             <Space wrap>
               <Button onClick={() => verify(`/terms/${id}/value-mappings:verify`)}>檢查取值覆蓋</Button>
               <Button onClick={() => verify(`/terms/${id}/value-mappings:verify?suggest=true`)}>
@@ -85,14 +82,6 @@ export function BindingChecks({
         </>
       )}
       {result && <pre className="model-json">{JSON.stringify(result, null, 2)}</pre>}
-      {reviewer && (
-        <Input
-          aria-label="術語審核意見"
-          placeholder="審核意見"
-          value={note}
-          onChange={(e) => onNote(e.target.value)}
-        />
-      )}
       <Table
         size="small"
         rowKey="id"

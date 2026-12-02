@@ -1,9 +1,9 @@
 import { SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Empty, Input, InputNumber, Progress, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, Input, Select, Progress, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useState } from "react";
 import { api } from "../api/client";
-import { errorText } from "../api/hooks";
-import type { NormalizeEntity, NormalizeResponse, SearchHit, SearchResponse } from "../api/types";
+import { errorText, useQuery } from "../api/hooks";
+import type { Dataset, NormalizeEntity, NormalizeResponse, SearchHit, SearchResponse } from "../api/types";
 import {
   ErrorAlert,
   FieldBindingLine,
@@ -94,17 +94,23 @@ function EntityCard({ e }: { e: NormalizeEntity }) {
 }
 
 /** 歸一化調試面板。 */
-function NormalizePanel() {
-  const [text, setText] = useState(SAMPLES[0]);
-  const [domain, setDomain] = useState<string | undefined>("ecommerce");
-  const [dataset, setDataset] = useState("");
+function NormalizePanel({ domain }: { domain?: string }) {
+  const [text, setText] = useState("");
+  const [dataset, setDataset] = useState<string>();
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const sources = useQuery(() => scopeOpen ? api.get<Dataset[]>("/datasets") : null, [scopeOpen]);
   const [res, setRes] = useState<NormalizeResponse>();
   const [submitted, setSubmitted] = useState("");
+  const [submittedScope, setSubmittedScope] = useState<{ domain?: string; dataset?: string }>();
+  const currentScope = submittedScope?.domain === domain && submittedScope?.dataset === dataset;
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<unknown>();
 
   /** 調用 /normalize，記錄提交時的原文用於高亮。 */
   const run = async (t = text) => {
+    if (!t.trim() || loading) return;
+    setSubmittedScope({ domain, dataset });
+    setRes(undefined);
     setLoading(true);
     setErr(undefined);
     try {
@@ -134,36 +140,31 @@ function NormalizePanel() {
             placeholder="輸入一句含業務黑話的話，例如：上個月大客的GMV掉了多少"
             allowClear
           />
-          <DomainSelect value={domain} onChange={setDomain} allowClear placeholder="業務域（可選）" />
-          <Input
-            value={dataset}
-            onChange={(e) => setDataset(e.target.value)}
-            placeholder="限定數據集（可選）"
-            style={{ width: 220 }}
-            allowClear
-          />
-          <Button type="primary" icon={<ThunderboltOutlined />} loading={loading} onClick={() => run()}>
+          <Button disabled={!text.trim()} type="primary" icon={<ThunderboltOutlined />} loading={loading} onClick={() => run()}>
             解析
           </Button>
         </div>
+        <details className="form-options" onToggle={(e) => setScopeOpen(e.currentTarget.open)}><summary>限定數據集{dataset ? " · " + dataset : ""}</summary>
+          <Select aria-label="限定數據集" className="ref-select" allowClear showSearch optionFilterProp="label" value={dataset} onChange={setDataset} options={sources.data?.map((d) => ({value:d.ref, label:d.ref}))} placeholder="全部數據集" />
+          <ErrorAlert error={sources.error} />
+        </details>
         <Space size={6} wrap>
           <span className="muted">示例：</span>
           {SAMPLES.map((s) => (
-            <Tag
-              key={s}
-              style={{ cursor: "pointer" }}
+            <Button type="link" size="small"
+              key={s} disabled={loading}
               onClick={() => {
                 setText(s);
                 run(s);
               }}
             >
               {s}
-            </Tag>
+            </Button>
           ))}
         </Space>
       </div>
-      {err ? <ErrorAlert error={err} /> : null}
-      {res && (
+      {currentScope && err ? <ErrorAlert error={err} /> : null}
+      {currentScope && res && (
         <>
           <div className="panel">
             <Highlighted text={submitted} res={res} />
@@ -192,16 +193,20 @@ function NormalizePanel() {
 }
 
 /** 混合檢索調試面板：展示各召回通道的排名與得分。 */
-function SearchPanel() {
-  const [query, setQuery] = useState("退款后的收入");
-  const [domain, setDomain] = useState<string | undefined>();
-  const [topK, setTopK] = useState(8);
+function SearchPanel({ domain }: { domain?: string }) {
+  const [query, setQuery] = useState("");
+  const [submitted, setSubmitted] = useState("");
+  const [submittedDomain, setSubmittedDomain] = useState<string>();
+  const [topK, setTopK] = useState(10);
   const [res, setRes] = useState<SearchResponse>();
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string>();
 
   /** 調用 /search 並要求返回 explain 與綁定。 */
-  const run = async () => {
+  const run = async (limit = 10) => {
+    if (!query.trim() || loading) return;
+    if (query !== submitted || domain !== submittedDomain) setRes(undefined);
+    setSubmittedDomain(domain);
     setLoading(true);
     setErr(undefined);
     try {
@@ -209,10 +214,12 @@ function SearchPanel() {
         await api.post<SearchResponse>("/search", {
           query,
           domains: domain ? [domain] : undefined,
-          top_k: topK,
+          top_k: limit,
           include: ["bindings", "aliases", "explain"],
         }),
       );
+      setTopK(limit);
+      setSubmitted(query);
     } catch (e) {
       setErr(errorText(e));
     } finally {
@@ -227,20 +234,19 @@ function SearchPanel() {
           className="grow"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onPressEnter={run}
+          onPressEnter={() => run()}
           placeholder="詞語或描述"
           allowClear
         />
-        <DomainSelect value={domain} onChange={setDomain} allowClear placeholder="全部業務域" />
-        <InputNumber min={1} max={50} value={topK} onChange={(v) => setTopK(v ?? 8)} addonBefore="Top" style={{ width: 120 }} />
-        <Button type="primary" icon={<SearchOutlined />} loading={loading} onClick={run}>
+        <Button type="primary" icon={<SearchOutlined />} loading={loading} disabled={!query.trim()} onClick={() => run()}>
           檢索
         </Button>
       </div>
-      {err && <ErrorAlert error={new Error(err)} />}
-      {res?.degraded && <Alert type="warning" showIcon message="語義引擎暫時無法使用，搜尋結果僅包含字面與全文匹配。" />}
-      {res && (
+      {domain === submittedDomain && err && <ErrorAlert error={new Error(err)} />}
+      {domain === submittedDomain && res?.degraded && <Alert type="warning" showIcon message="語義引擎暫時無法使用，搜尋結果僅包含字面與全文匹配。" />}
+      {domain === submittedDomain && res && (
         <Table<SearchHit>
+          scroll={{ x: 680 }}
           rowKey={(h) => String(h.term.id)}
           dataSource={res.hits}
           pagination={false}
@@ -293,19 +299,22 @@ function SearchPanel() {
           ]}
         />
       )}
+      {res && res.hits.length === topK && topK < 50 && query === submitted && domain === submittedDomain && <Button disabled={loading} onClick={() => run(Math.min(topK + 10, 50))}>顯示更多結果</Button>}
     </div>
   );
 }
 
 /** 語義調試頁：歸一化 + 混合檢索兩個標籤頁。 */
 export default function PlaygroundPage() {
+  const [domain, setDomain] = useState<string>();
   return (
     <div className="page">
       <PageHeader title="語義調試" desc="驗證黑話 / 口語的識別、消歧與數據綁定，以及混合檢索各通道的召回情況" />
+      <DomainSelect allowClear value={domain} onChange={setDomain} placeholder="全部業務域" style={{alignSelf:"flex-start"}} />
       <Tabs
         items={[
-          { key: "normalize", label: "語義歸一化", children: <NormalizePanel /> },
-          { key: "search", label: "混合檢索", children: <SearchPanel /> },
+          { key: "normalize", label: "語義歸一化", children: <NormalizePanel domain={domain} /> },
+          { key: "search", label: "混合檢索", children: <SearchPanel domain={domain} /> },
         ]}
       />
     </div>

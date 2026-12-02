@@ -1,6 +1,6 @@
 import { ApiOutlined, DatabaseOutlined } from "@ant-design/icons";
 import { Button, Card, Skeleton, Space, Tag } from "antd";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useQuery } from "../api/hooks";
 import type { DataSource, DataSourceHealth, Domain, Suggestion, TermPage } from "../api/types";
@@ -19,7 +19,7 @@ interface Overview {
 }
 
 /** 並行拉取各項統計；建議列表需要 writer 權限，失敗時降級為 null。 */
-async function loadOverview(): Promise<Overview> {
+async function loadOverview(writable: boolean): Promise<Overview> {
   const count = (status: string) =>
     api.get<TermPage>("/terms", { status, limit: 1 }).then((p) => p.total);
   const [domains, published, inReview, draft, sources] = await Promise.all([
@@ -32,10 +32,10 @@ async function loadOverview(): Promise<Overview> {
   const healthList = await Promise.all(
     sources.map((s) => api.get<DataSourceHealth>(`/datasources/${s.code}/health`)),
   );
-  const pending = await api
+  const pending = writable ? await api
     .get<Suggestion[]>("/suggestions", { status: "pending", limit: 200 })
     .then((x) => x.length)
-    .catch(() => null);
+    .catch(() => null) : null;
   return {
     domains,
     published,
@@ -48,9 +48,9 @@ async function loadOverview(): Promise<Overview> {
 }
 
 /** 概覽：術語治理、數據源健康、待辦事項一屏可見。 */
-export default function DashboardPage() {
+export default function DashboardPage({ writable }: { writable: boolean }) {
   const nav = useNavigate();
-  const { data, loading, error } = useQuery(loadOverview, []);
+  const { data, loading, error } = useQuery(() => loadOverview(writable), [writable]);
   const broken = data ? Object.values(data.health).reduce((n, h) => n + h.broken_bindings.length, 0) : 0;
 
   return (
@@ -70,12 +70,12 @@ export default function DashboardPage() {
               accent={data.inReview ? tokens.warning : undefined}
               hint={`另有草稿 ${data.draft} 條`}
             />
-            <StatCard
+            {data.pending !== null && <StatCard
               label="待審別名建議"
               value={data.pending ?? "—"}
               accent={data.pending ? tokens.warning : undefined}
-              hint={data.pending === null ? "需要 writer 權限查看" : "來自 Agent 與用戶反饋"}
-            />
+              hint="來自 Agent 與用戶反饋"
+            />}
             <StatCard
               label="數據源"
               value={data.sources.length}
@@ -99,12 +99,10 @@ export default function DashboardPage() {
               return (
                 <Card
                   key={s.code}
-                  hoverable
-                  onClick={() => nav("/datasources")}
                   title={
                     <Space>
                       {s.kind === "sql" ? <DatabaseOutlined /> : <ApiOutlined />}
-                      {s.name}
+                      <Link to={`/datasources?source=${s.code}`}>{s.name}</Link>
                     </Space>
                   }
                   extra={<SyncTag status={s.last_sync_status} />}

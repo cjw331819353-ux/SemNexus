@@ -56,15 +56,15 @@ export default function Accounts({ currentID }: { currentID: string }) {
         { title: "帳號", key: "name", render: (_, a) => <div><strong>{a.display_name}</strong>
           {a.subject && <div className="account-subject">{a.issuer} · {a.subject}</div>}</div> },
         { title: "登入方式", key: "source", render: (_, a) => a.issuer ? "公司 SSO" : "本地帳號" },
-        { title: "角色", key: "role", render: (_, a) => <Select aria-label={a.display_name + "的角色"}
-          value={a.role} options={roleOptions} disabled={a.id === currentID || busy}
+        { title: "角色", key: "role", render: (_, a) => a.id === currentID ? roles[a.role] : <Select aria-label={a.display_name + "的角色"}
+          value={a.role} options={roleOptions} disabled={busy}
           onChange={(role) => update(a, { role })} /> },
         { title: "狀態", key: "status", render: (_, a) => <Space>
-          <Switch aria-label={a.display_name + "的啟用狀態"} checked={a.enabled} disabled={a.id === currentID || busy}
+          {a.id !== currentID && <Switch aria-label={a.display_name + "的啟用狀態"} checked={a.enabled} disabled={busy}
             onChange={(enabled) => enabled ? update(a, { enabled }) : modal.confirm({
               title: "停用 " + a.display_name + "？", content: "此帳號將立即登出所有裝置。",
               okText: "停用", okButtonProps: { danger: true }, onOk: () => update(a, { enabled: false }),
-            })} />
+            })} />}
           <Tag color={!a.enabled ? "default" : a.ready ? "success" : "gold"}>{!a.enabled ? "已停用" : a.ready ? "已啟用" : "待設定密碼"}</Tag>
         </Space> },
         { title: "密碼", key: "invite", render: (_, a) => a.issuer ? "由公司管理" :

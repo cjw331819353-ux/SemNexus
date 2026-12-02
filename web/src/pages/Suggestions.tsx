@@ -1,4 +1,5 @@
 import { App, Button, Select, Space, Table, Tag } from "antd";
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { api } from "../api/client";
 import { errorText, useQuery } from "../api/hooks";
@@ -15,7 +16,7 @@ const STATUS = [
  * 建議審核頁：來自 Agent（suggest_alias）與用戶糾正反饋的別名建議。
  * 審核通過後別名立即生效（術語已發布時）。需要 reviewer 權限。
  */
-export default function SuggestionsPage() {
+export default function SuggestionsPage({ reviewer }: { reviewer: boolean }) {
   const { message } = App.useApp();
   const [status, setStatus] = useState("pending");
   const list = useQuery(() => api.get<Suggestion[]>("/suggestions", { status, limit: 200 }), [status]);
@@ -40,20 +41,22 @@ export default function SuggestionsPage() {
       />
       <ErrorAlert error={list.error} />
       <Table<Suggestion>
+        scroll={{ x: 790 }}
         rowKey="id"
         loading={list.loading}
         dataSource={list.data ?? []}
+        pagination={{ hideOnSinglePage: true }}
         columns={[
           { title: "別名", dataIndex: "alias", render: (v) => <b>{v}</b> },
-          { title: "術語 ID", dataIndex: "term_id", width: 90 },
+          { title: "術語", dataIndex: "term_name", render: (name, s) => <Link to={`/terms?id=${s.term_id}`}>{name}</Link> },
           { title: "作用域", dataIndex: "domain", width: 110, render: (v) => v ?? <span className="muted">全局</span> },
           { title: "來源", dataIndex: "source", width: 100, render: (v) => <Tag>{v}</Tag> },
           { title: "依據", dataIndex: "reason", render: (v) => v ?? <span className="muted">—</span> },
           { title: "提交人", dataIndex: "created_by", width: 110 },
-          {
+          ...(reviewer && status === "pending" ? [{
             title: "操作",
             width: 160,
-            render: (_, s) =>
+            render: (_: unknown, s: Suggestion) =>
               s.status === "pending" ? (
                 <Space>
                   <Button size="small" type="primary" onClick={() => review(s, true)}>
@@ -66,7 +69,7 @@ export default function SuggestionsPage() {
               ) : (
                 <Tag color={s.status === "accepted" ? "success" : "default"}>{s.status}</Tag>
               ),
-          },
+          }] : []),
         ]}
       />
     </div>

@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { ApiOutlined, DatabaseOutlined, EditOutlined, PlusOutlined, SyncOutlined } from "@ant-design/icons";
 import {
   Alert,
@@ -73,14 +74,15 @@ function FieldsTable({ ds }: { ds: Dataset }) {
 }
 
 /** 數據源詳情抽屜：數據集、同步記錄、健康檢查。 */
-function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () => void }) {
+function SourceDrawer({ source, onClose, tools }: { source?: DataSource; onClose: () => void; tools?: React.ReactNode }) {
   const code = source?.code;
   const datasets = useQuery(() => (code ? api.get<Dataset[]>("/datasets", { source: code }) : null), [code]);
   const runs = useQuery(() => (code ? api.get<SyncRun[]>(`/datasources/${code}/sync-runs`) : null), [code]);
   const health = useQuery(() => (code ? api.get<DataSourceHealth>(`/datasources/${code}/health`) : null), [code]);
 
   return (
-    <Drawer open={!!source} onClose={onClose} width={860} title={source?.name} destroyOnClose>
+    <Drawer open={!!source} onClose={onClose} width={860} title={source?.name} extra={tools} destroyOnClose>
+      <ErrorAlert error={datasets.error ?? runs.error ?? health.error} />
       {source && (
         <Tabs
           items={[
@@ -216,10 +218,11 @@ function SourceDrawer({ source, onClose }: { source?: DataSource; onClose: () =>
 }
 
 /** 數據源頁：卡片網格展示各數據源，支持測試連接、同步（含預演）、查看詳情。 */
-export default function DataSourcesPage({ canConfigure }: { canConfigure: boolean }) {
+export default function DataSourcesPage({ canConfigure, writable }: { canConfigure: boolean; writable: boolean }) {
   const { message, modal } = App.useApp();
   const list = useQuery(() => api.get<DataSource[]>("/datasources"), []);
-  const [detail, setDetail] = useState<DataSource>();
+  const [params, setParams] = useSearchParams();
+  const detail = list.data?.find((s) => s.code === params.get("source"));
   const [editor, setEditor] = useState<DataSource | null>();
   const [busy, setBusy] = useState<string>();
 
@@ -239,19 +242,23 @@ export default function DataSourcesPage({ canConfigure }: { canConfigure: boolea
   };
 
   /** 同步元數據；dryRun 時只展示差異。 */
-  const sync = async (s: DataSource, dryRun: boolean) => {
+  const sync = async (s: DataSource, dryRun: boolean, first = false) => {
     setBusy(`sync-${s.code}`);
     try {
       const r = await api.post<SyncRun>(`/datasources/${s.code}:sync`, undefined, { dry_run: dryRun });
       const ok = r.status === "success";
-      (ok ? modal.success : modal.error)({
+      if (ok && !dryRun) {
+        message.success(s.name + " 同步完成");
+        if (first) setParams({source:s.code});
+      } else (ok ? modal.success : modal.error)({
         title: `${dryRun ? "預演" : "同步"}${ok ? "完成" : "失敗"}`,
         content: <RunSummary run={r} />,
       });
-      if (!dryRun) list.reload();
+
     } catch (e) {
       message.error(errorText(e));
     } finally {
+      if (!dryRun) list.reload();
       setBusy(undefined);
     }
   };
@@ -283,29 +290,22 @@ export default function DataSourcesPage({ canConfigure }: { canConfigure: boolea
               {canConfigure && <Button type="text" icon={<EditOutlined />} aria-label={`編輯 ${s.name}`} onClick={() => setEditor(s)} />}
             </Space>}
             actions={[
-              <Button key="t" type="text" loading={busy === `test-${s.code}`} onClick={() => test(s)}>
-                {Array.isArray(s.config.endpoints) ? "驗證設定" : "測試連接"}
-              </Button>,
-              <Button key="d" type="text" onClick={() => sync(s, true)}>
-                預演
-              </Button>,
-              <Button key="s" type="text" icon={<SyncOutlined />} loading={busy === `sync-${s.code}`} onClick={() => sync(s, false)}>
-                同步
-              </Button>,
-              <Button key="v" type="text" onClick={() => setDetail(s)}>
-                詳情
-              </Button>,
+              <Button key="v" type="text" onClick={() => setParams({ source: s.code })}>詳情</Button>,
+              ...(writable ? [<Button key="s" type="text" icon={<SyncOutlined />} loading={busy === `sync-${s.code}`} onClick={() => sync(s, false)}>同步</Button>] : []),
             ]}
           >
             <dl className="kv" style={{ margin: 0 }}>
-              <dt>編碼</dt>
-              <dd className="mono">{s.code}</dd>
               <dt>類型</dt>
               <dd>{s.kind === "sql" ? String(s.config.driver ?? "SQL").toUpperCase() : Array.isArray(s.config.endpoints) ? `手動接口（${s.config.endpoints.length}）` : "OpenAPI"}</dd>
-              <dt>{s.kind === "sql" ? "主機" : "Base URL"}</dt>
-              <dd className="mono">{s.kind === "sql" ? String(s.config.host ?? "由連線 URL 提供") : String(s.config.base_url ?? "沿用規格文件")}</dd>
               <dt>數據集</dt>
               <dd>{s.dataset_count}</dd>
+              <dt>上次同步</dt>
+              <dd>{fmtTime(s.last_sync_at)}</dd>
+            </dl>
+            <details className="form-options"><summary>連線與排程</summary><dl className="kv">
+              <dt>編碼</dt><dd className="mono">{s.code}</dd>
+              <dt>{s.kind === "sql" ? "主機" : "Base URL"}</dt>
+              <dd className="mono">{s.kind === "sql" ? String(s.config.host ?? "由連線 URL 提供") : String(s.config.base_url ?? "沿用規格文件")}</dd>
               {s.kind === "openapi" && s.config.headers && typeof s.config.headers === "object" ? <>
                 <dt>請求標頭</dt><dd className="mono">{Object.keys(s.config.headers).join("、") || "—"}</dd>
               </> : null}
@@ -315,16 +315,18 @@ export default function DataSourcesPage({ canConfigure }: { canConfigure: boolea
               </>}
               <dt>定時同步</dt>
               <dd>{s.sync_interval_minutes ? `每 ${s.sync_interval_minutes} 分鐘` : "手動"}</dd>
-              <dt>上次同步</dt>
-              <dd>{fmtTime(s.last_sync_at)}</dd>
-            </dl>
+            </dl></details>
           </Card>
         ))}
       </div>
-      <SourceDrawer source={detail} onClose={() => setDetail(undefined)} />
-      {editor !== undefined && <SourceForm source={editor ?? undefined} onClose={() => setEditor(undefined)} onSaved={() => {
+      <SourceDrawer key={detail?.code} source={detail} onClose={() => setParams({})} tools={writable && detail && <Space wrap>
+        <Button loading={busy === `test-${detail.code}`} onClick={() => test(detail)}>{Array.isArray(detail.config.endpoints) ? "驗證設定" : "測試連接"}</Button>
+        <Button loading={busy === `sync-${detail.code}`} onClick={() => sync(detail, true)}>同步預演</Button>
+      </Space>} />
+      {editor !== undefined && <SourceForm source={editor ?? undefined} onClose={() => setEditor(undefined)} onSaved={(created) => {
         setEditor(undefined);
         list.reload();
+        if (created) void sync(created, false, true);
       }} />}
     </div>
   );

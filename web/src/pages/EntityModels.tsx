@@ -14,7 +14,7 @@ import {
   Table,
   Tag,
 } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useQuery } from "../api/hooks";
@@ -29,7 +29,7 @@ import {
 } from "../api/metamodel";
 import { DomainSelect } from "../components/DomainSelect";
 import { modelLabel } from "../components/ModelFields";
-import { ErrorAlert, PageHeader, TermStatusTag } from "../components/common";
+import { ErrorAlert, PageHeader, revealFormErrors, TermStatusTag } from "../components/common";
 
 const CARDINALITY: Record<string, string> = {
   one_to_one: "一對一",
@@ -38,7 +38,11 @@ const CARDINALITY: Record<string, string> = {
   many_to_many: "多對多",
 };
 type RelationInput = {
-  from_role?: string; to_role?: string; label?: string; inverse_label?: string; optional?: boolean;
+  from_role?: string;
+  to_role?: string;
+  label?: string;
+  inverse_label?: string;
+  optional?: boolean;
   from: number;
   to: number;
   name: string;
@@ -46,6 +50,57 @@ type RelationInput = {
   join_keys: { from: number; to: number }[];
   description?: string | null;
 };
+
+type Attribute = EntityModel["attributes"][number];
+
+/** 以後端相同的規則比對兩側資料型別，尚無型別宣告的既有屬性可照常使用。 */
+function compatible(left: Attribute, right: Attribute) {
+  const from = left.spec?.data_type;
+  const to = right.spec?.data_type;
+  return !from || !to || from === to;
+}
+
+/** 關聯鍵只有一個有效候選時自動填入；多個候選交由建模人員選取。 */
+function JoinAttribute({
+  id,
+  choices,
+  value,
+  onChange,
+  onSelect,
+}: {
+  id?: string;
+  choices?: Attribute[];
+  value?: number;
+  onChange?: (value: number) => void;
+  onSelect?: (value: number) => void;
+}) {
+  const sole = choices?.length === 1 ? choices[0] : undefined;
+  useEffect(() => {
+    if (sole && value == null) onChange?.(sole.id);
+  }, [sole?.id, value, onChange]);
+  if (sole && (value == null || value === sole.id))
+    return (
+      <span id={id}>
+        {sole.name} · {sole.code}
+      </span>
+    );
+  return (
+    <Select
+      id={id}
+      value={value}
+      showSearch
+      optionFilterProp="label"
+      loading={!choices}
+      disabled={!choices?.length}
+      placeholder={!choices ? "載入中" : choices.length ? "選擇屬性" : "無相容屬性"}
+      options={choices?.map((attr) => ({ value: attr.id, label: attr.name + " · " + attr.code }))}
+      onChange={(next) => {
+        onChange?.(next);
+        onSelect?.(next);
+      }}
+    />
+  );
+}
 
 /** 編輯關聯鍵時只提供兩側實體的屬性，保留複合鍵的順序，讓後端檢查資料型別。 */
 function RelationEditor({
@@ -69,10 +124,14 @@ function RelationEditor({
     () => (from && from !== model.entity.id ? api.get<EntityModel>(`/entities/${from}/model`) : null),
     [from],
   );
+  const keys = Form.useWatch("join_keys", form);
   const right = useQuery(
     () => (to && to !== model.entity.id ? api.get<EntityModel>(`/entities/${to}/model`) : null),
     [to],
   );
+  const sourceModel =
+    from === model.entity.id ? model : left.data?.entity.id === from ? left.data : undefined;
+  const targetModel = to === model.entity.id ? model : right.data?.entity.id === to ? right.data : undefined;
   const options = (refs: Ref[]) => refs.map((r) => ({ value: r.id, label: `${r.name} · ${refCode(r)}` }));
   /** 建立時傳兩端識別碼，修改時只提交可變動的名稱、基數、關聯鍵與說明。 */
   async function save(v: RelationInput) {
@@ -81,8 +140,22 @@ function RelationEditor({
     try {
       const { from, to, ...attrs } = v;
       if (relation)
-        await api.patch(`/entity-relations/${relation.id}`, { ...attrs, description: attrs.description || null });
-      else await api.post("/entity-relations", { from, to, ...attrs });
+        await api.patch(`/entity-relations/${relation.id}`, {
+          ...attrs,
+          description: attrs.description || null,
+        });
+      else {
+        const sourceKey = sourceModel?.attributes.find((attr) => attr.id === attrs.join_keys[0]?.from);
+        const name = (
+          "to_" +
+          (targetModel?.entity.code ?? to) +
+          "_by_" +
+          (sourceKey?.code ?? attrs.join_keys[0]?.from)
+        )
+          .replace(/[^a-z0-9_]/g, "_")
+          .slice(0, 64);
+        await api.post("/entity-relations", { from, to, ...attrs, name: attrs.name || name });
+      }
       onSaved();
     } catch (e) {
       setError(e);
@@ -105,6 +178,7 @@ function RelationEditor({
         form={form}
         layout="vertical"
         onFinish={save}
+        onFinishFailed={revealFormErrors}
         initialValues={
           relation
             ? {
@@ -113,76 +187,115 @@ function RelationEditor({
                 to: relation.to.id,
                 join_keys: relation.join_keys.map((k) => ({ from: k.from.id, to: k.to.id })),
               }
-            : { from, optional:true, cardinality: "many_to_one", join_keys: [{}] }
+            : { from, optional: true, cardinality: "many_to_one", join_keys: [{}] }
         }
       >
         <div className="model-fields">
-          {(["from", "to"] as const).map((side) => (
-            <Form.Item
-              key={side}
-              label={side === "from" ? "起點實體" : "終點實體"}
-              name={side}
-              rules={[{ required: true }]}
-            >
+          <Form.Item hidden name="from">
+            <Input />
+          </Form.Item>
+          <div>
+            <span className="muted">起點實體</span>
+            <div>{relation?.from.name ?? model.entity.name}</div>
+          </div>
+          {relation ? (
+            <>
+              <Form.Item hidden name="to">
+                <Input />
+              </Form.Item>
+              <div>
+                <span className="muted">終點實體</span>
+                <div>{relation.to.name}</div>
+              </div>
+            </>
+          ) : (
+            <Form.Item label="終點實體" name="to" rules={[{ required: true }]}>
               <Select
                 showSearch
                 optionFilterProp="label"
-                disabled={!!relation || side === "from"}
                 options={options(all.data ?? [])}
                 onChange={() => form.setFieldValue("join_keys", [{}])}
               />
             </Form.Item>
-          ))}
-          <Form.Item label="關係名稱" name="name" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label="起點角色" name="from_role"><Input /></Form.Item>
-          <Form.Item label="終點角色" name="to_role"><Input /></Form.Item>
-          <Form.Item label="正向名稱" name="label"><Input /></Form.Item>
-          <Form.Item label="反向名稱" name="inverse_label"><Input /></Form.Item>
-          <Form.Item label="允許缺少對應列" name="optional" valuePropName="checked"><Switch /></Form.Item>
+          )}
           <Form.Item label="關聯基數" name="cardinality" rules={[{ required: true }]}>
             <Select options={Object.entries(CARDINALITY).map(([value, label]) => ({ value, label }))} />
           </Form.Item>
         </div>
-        <Form.List name="join_keys">
-          {(fields, { add, remove }) => (
-            <>
-              {fields.map((field) => (
-                <div className="join-pair" key={field.key}>
-                  {(["from", "to"] as const).map((side) => (
-                    <Form.Item
-                      key={side}
-                      label={side === "from" ? "起點屬性" : "終點屬性"}
-                      name={[field.name, side]}
-                      rules={[{ required: true }]}
-                    >
-                      <Select
-                        showSearch
-                        optionFilterProp="label"
-                        options={options(
-                          (side === "from"
-                            ? from === model.entity.id
-                              ? model
-                              : left.data
-                            : to === model.entity.id
-                              ? model
-                              : right.data
-                          )?.attributes ?? [],
-                        )}
-                      />
-                    </Form.Item>
-                  ))}
-                  {fields.length > 1 && <Button onClick={() => remove(field.name)}>移除</Button>}
-                </div>
-              ))}
-              <Button onClick={() => add({})}>加入關聯鍵</Button>
-            </>
-          )}
-        </Form.List>
-        <Form.Item label="說明" name="description">
-          <Input.TextArea />
-        </Form.Item>
+        {to && (
+          <Form.List name="join_keys">
+            {(fields, { add, remove }) => (
+              <>
+                {fields.map((field) => {
+                  const pair = keys?.[field.name];
+                  const source = sourceModel?.attributes.find((attr) => attr.id === pair?.from);
+                  const target = targetModel?.attributes.find((attr) => attr.id === pair?.to);
+                  const left =
+                    targetModel &&
+                    sourceModel?.attributes.filter(
+                      (a) => a.id === pair?.from || targetModel.attributes.some((b) => compatible(a, b)),
+                    );
+                  const right = targetModel?.attributes.filter(
+                    (b) => b.id === pair?.to || !source || compatible(source, b),
+                  );
+                  return (
+                    <div className="join-pair" key={field.key}>
+                      <Form.Item label="起點屬性" name={[field.name, "from"]} rules={[{ required: true }]}>
+                        <JoinAttribute
+                          choices={left}
+                          onSelect={(id) => {
+                            const next = left?.find((a) => a.id === id);
+                            if (next && target && !compatible(next, target))
+                              form.setFieldValue(["join_keys", field.name, "to"], undefined);
+                          }}
+                        />
+                      </Form.Item>
+                      <Form.Item label="終點屬性" name={[field.name, "to"]} rules={[{ required: true }]}>
+                        <JoinAttribute choices={right} />
+                      </Form.Item>
+                      {fields.length > 1 && <Button onClick={() => remove(field.name)}>移除</Button>}
+                    </div>
+                  );
+                })}
+                {sourceModel &&
+                  targetModel &&
+                  (sourceModel.attributes.length > 1 || targetModel.attributes.length > 1) && (
+                    <Button onClick={() => add({})}>加入關聯鍵</Button>
+                  )}
+              </>
+            )}
+          </Form.List>
+        )}
+        <details className="form-options">
+          <summary>關係命名、角色與說明</summary>
+          <div className="model-fields">
+            <Form.Item
+              label="關係名稱"
+              name="name"
+              rules={[{ required: !!relation, pattern: /^[a-z][a-z0-9_]{0,63}$/ }]}
+            >
+              <Input placeholder="依終點及關聯鍵產生" />
+            </Form.Item>
+            <Form.Item label="起點角色" name="from_role">
+              <Input />
+            </Form.Item>
+            <Form.Item label="終點角色" name="to_role">
+              <Input />
+            </Form.Item>
+            <Form.Item label="正向名稱" name="label">
+              <Input />
+            </Form.Item>
+            <Form.Item label="反向名稱" name="inverse_label">
+              <Input />
+            </Form.Item>
+            <Form.Item label="允許缺少對應列" name="optional" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </div>
+          <Form.Item label="說明" name="description">
+            <Input.TextArea />
+          </Form.Item>
+        </details>
       </Form>
     </Modal>
   );
@@ -258,7 +371,7 @@ export default function EntityModels({ writable }: { writable: boolean }) {
             setParams(domain ? { domain } : {});
           }}
         />
-        <Select
+        {(list.data?.length ?? 0) > 1 && <Select
           className="ref-select"
           aria-label="選擇實體"
           placeholder="選擇實體"
@@ -270,18 +383,17 @@ export default function EntityModels({ writable }: { writable: boolean }) {
             const r = list.data?.find((t) => t.id === id);
             if (r) selectEntity(r);
           }}
-        />
-        <Select
+        />}
+        {(!!tag || !!releases.data?.length) && <Select
           aria-label="模型發布"
           placeholder="目前模型"
           allowClear
           value={tag}
-          disabled={!releaseDomain}
           options={releases.data?.map((r) => ({ value: r.tag, label: r.ref }))}
           onChange={(tag) =>
             setParams({ ...(releaseDomain ? { domain: releaseDomain } : {}), ...(tag ? { tag } : {}) })
           }
-        />
+        />}
       </div>
       <ErrorAlert error={model.error ?? list.error ?? releases.error ?? error} />
       {!id && !list.loading && <Empty description="尚無實體模型" />}
