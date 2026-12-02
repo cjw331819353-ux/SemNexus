@@ -29,7 +29,7 @@ type Search struct {
 // Config 是 Go 核心的運行配置。
 type Config struct {
 	Addr          string             // HTTP 監聽地址
-	DatabaseURL   string             // PostgreSQL 連接串
+	DatabaseURL   string             // pgx 連線字串，省略的參數由 PostgreSQL 環境變數提供
 	InternalToken string             // 引擎讀取內部詞典快照的共享憑據
 	APIKeys       map[string]KeyInfo // API Key → 角色 / 名稱
 	EngineAddr    string             // 智能語義引擎 gRPC 地址
@@ -60,11 +60,31 @@ func Load() Config {
 		EmbeddingDim: intSetting("SEMNEXUS_EMBEDDING_DIM", 1024), IndexSync: boolSetting("SEMNEXUS_INDEX_SYNC", true),
 		InternalToken: os.Getenv("SEMNEXUS_INTERNAL_TOKEN"),
 		Addr:          env("SEMNEXUS_CORE_ADDR", ":8080"),
-		DatabaseURL:   NormalizeDatabaseURL(env("SEMNEXUS_DATABASE_URL", "postgres://semnexus:semnexus@localhost:5432/semnexus")),
+		DatabaseURL:   databaseDSN(),
 		APIKeys:       ParseAPIKeys(os.Getenv("SEMNEXUS_API_KEYS")),
 		EngineAddr:    env("SEMNEXUS_ENGINE_ADDR", "localhost:50051"),
 		EngineTimeout: time.Duration(timeout * float64(time.Second)),
 	}
+}
+
+// databaseDSN 優先採用完整連線字串。分項設定交由 pgx 直接讀取 PG* 環境變數，
+// 保留密碼與庫名的原始字元，只為未設定的欄位補上專案的本機預設值。pgx 預設埠為 5432。
+func databaseDSN() string {
+	if dsn := env("SEMNEXUS_DATABASE_URL", ""); dsn != "" {
+		return NormalizeDatabaseURL(dsn)
+	}
+	var defaults []string
+	for _, option := range []struct{ key, fallback string }{
+		{"PGHOST", "host=localhost"},
+		{"PGUSER", "user=semnexus"},
+		{"PGPASSWORD", "password=semnexus"},
+		{"PGDATABASE", "dbname=semnexus"},
+	} {
+		if os.Getenv(option.key) == "" {
+			defaults = append(defaults, option.fallback)
+		}
+	}
+	return strings.Join(defaults, " ")
 }
 
 // intSetting 讀取正整數設定，缺省或無效時採用預設值。

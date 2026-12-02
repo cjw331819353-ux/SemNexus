@@ -3,7 +3,8 @@
 //	semnexus-migrate          執行所有未執行的遷移後退出
 //	semnexus-migrate --list   列出嵌入的遷移與執行狀態
 //
-// 需要 SEMNEXUS_DATABASE_URL 與 SEMNEXUS_EMBEDDING_DIM（向量列維度，首次建表時使用）。
+// 以 PGDATABASE 等 PostgreSQL 環境變數或 SEMNEXUS_DATABASE_URL 選擇平台庫。
+// SEMNEXUS_EMBEDDING_DIM 決定首次建表的向量列維度。
 package main
 
 import (

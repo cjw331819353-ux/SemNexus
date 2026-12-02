@@ -23,6 +23,10 @@
 
 ## 快速開始（只需 Docker）
 
+首次部署可將 `.env.example` 複製為專案根目錄的 `.env`。例如設定 `PGDATABASE=semnexus_config`，內建 PostgreSQL、遷移與平台服務便會共用這個庫名。`PGUSER`、`PGPASSWORD`、`PGHOST`、`PGPORT` 分別設定帳號、密碼、主機和連線埠。`make up` 會載入根目錄的 `.env`，預設連到 `postgres:5432`。直接執行 Go 程式時，請匯出同名環境變數，預設連到 `localhost:5432`。
+
+若設定 `SEMNEXUS_DATABASE_URL`，連線時會優先使用該字串。舊版 `.env` 若沿用範例中的 `localhost` 連線字串，請移除該行以啟用分項設定。內建 PostgreSQL 會在首次初始化空資料卷時建立指定的庫。要替已有資料的庫改名，先在 PostgreSQL 完成更名或將資料還原至新庫，再更新 `PGDATABASE` 並執行 `make up`。
+
 ```bash
 make up      # 啟動 PostgreSQL、演示 MySQL 數倉、migrate、engine、core、worker、sync、gateway、web，自動執行遷移
 make admin-invite  # 在終端取得第一個本地管理員 admin 的一次性設定密碼連結
@@ -31,7 +35,7 @@ make seed    # 寫入演示數據（公共 / 電商 / B2B 三個業務域）
 
 - [管理端](http://localhost:8080) 使用帳號密碼或公司 OIDC 單一登入。首次開啟 `make admin-invite` 產生的連結，自訂密碼後即可在「帳號管理」邀請成員、調整角色及停用帳號。[帳號與 SSO 設定](docs/10-web-console.md#帳號與單一登入)
 - REST 網關使用宿主機 `8000`，API 文檔見 [Swagger UI](http://localhost:8000/docs)。API 文檔由 Go 核心提供（`/openapi.json` 為 REST 契約快照）。
-- Compose 內網使用 `core:8080` 和 `engine:50051`。引擎直連 core 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。宿主機 `5432` 連 PostgreSQL，`3307` 連演示 MySQL 數倉。
+- Compose 內網使用 `core:8080` 和 `engine:50051`。引擎直連 core 的 `/internal/v1/lexicon` 拉取詞典，網關在 `/internal/` 返回 404。PostgreSQL 的宿主機對外埠預設與 `PGPORT` 相同，可用 `SEMNEXUS_POSTGRES_HOST_PORT` 單獨指定。演示 MySQL 數倉使用宿主機 `3307`。
 - CLI、SDK 和 MCP 可繼續用服務 API Key。Compose 的本機示例提供 `dev-admin-key` 和 `dev-reader-key`，部署時以 `SEMNEXUS_API_KEYS` 指定服務憑據，設為空字串即可停用。
 
 ```bash
@@ -110,7 +114,7 @@ go install github.com/cjw331819353-ux/SemNexus/cmd/semnexus-mcp@latest
 }
 ```
 
-沒有 Go 環境時用鏡像：`make mcp-stdio`（`docker run -i`，連宿主機網關）。遠程部署：`docker compose -f deploy/docker-compose.yml --profile mcp up -d mcp`，Streamable HTTP 端點為 `http://localhost:8001/mcp`。
+沒有 Go 環境時可執行 `make mcp-stdio`，以容器連到宿主機網關。使用根目錄 `.env` 的遠程部署可執行 `docker compose --env-file .env -f deploy/docker-compose.yml --profile mcp up -d mcp`，Streamable HTTP 端點為 `http://localhost:8001/mcp`。
 
 `make plugin` 生成 `dist/semnexus-plugin`（入口 Skill + `.mcp.json`）。其中 `.mcp.json` 直接調用 PATH 上的 `semnexus-mcp`。
 
@@ -127,4 +131,4 @@ SEMNEXUS_EMBEDDING_MODEL=bge-m3
 SEMNEXUS_EMBEDDING_DIM=1024
 ```
 
-切換後使用管理員 Key 執行 `POST /api/v1/admin/reindex` 全量重建向量。也可執行 `docker compose -f deploy/docker-compose.yml run --rm worker --reindex-all --once`，等待 Go worker 排空積壓後退出。
+切換後使用管理員 Key 執行 `POST /api/v1/admin/reindex` 全量重建向量。使用根目錄 `.env` 時也可執行 `docker compose --env-file .env -f deploy/docker-compose.yml run --rm worker --reindex-all --once`，等待 Go worker 排空積壓後退出。

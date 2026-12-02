@@ -1,12 +1,21 @@
 name: semnexus
 
+# 所有平台庫客戶端共用連線設定，內建 PostgreSQL 也以相同的庫名與帳密初始化。
+x-db-env: &db-env
+  PGHOST: ${PGHOST:-postgres}
+  PGPORT: &pg-port ${PGPORT:-5432}
+  PGDATABASE: &pg-database ${PGDATABASE:-semnexus}
+  PGUSER: &pg-user ${PGUSER:-semnexus}
+  PGPASSWORD: &pg-password ${PGPASSWORD:-semnexus}
+  SEMNEXUS_DATABASE_URL: ${SEMNEXUS_DATABASE_URL:-}
+
 x-go: &go
   image: semnexus-core:dev
   build:
     context: ..
     dockerfile: deploy/docker/go.Dockerfile
   environment: &go-env
-    SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
+    <<: *db-env
     SEMNEXUS_API_KEYS: ${SEMNEXUS_API_KEYS-dev-admin-key:admin:dev-admin,dev-reviewer-key:reviewer:dev-reviewer,dev-writer-key:writer:dev-writer,dev-reader-key:reader:dev-reader}
     SEMNEXUS_ENGINE_ADDR: engine:50051
     SEMNEXUS_CORE_ADDR: ":8080"
@@ -33,16 +42,17 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_USER: semnexus
-      POSTGRES_PASSWORD: semnexus
-      POSTGRES_DB: semnexus
-    ports: ["5432:5432"]
+      POSTGRES_USER: *pg-user
+      POSTGRES_PASSWORD: *pg-password
+      POSTGRES_DB: *pg-database
+      PGPORT: *pg-port
+    ports: ["${SEMNEXUS_POSTGRES_HOST_PORT:-${PGPORT:-5432}}:${PGPORT:-5432}"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
     healthcheck:
       # 走 TCP 檢查：首次初始化期間的臨時實例只監聽 socket，用它判斷會誤報健康
-      test: ["CMD-SHELL", "pg_isready -U semnexus -h 127.0.0.1"]
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 3s
       retries: 20
 
@@ -75,7 +85,7 @@ services:
       dockerfile: deploy/docker/go.Dockerfile
     entrypoint: ["semnexus-migrate"]
     environment:
-      SEMNEXUS_DATABASE_URL: postgres://semnexus:semnexus@postgres:5432/semnexus
+      <<: *db-env
       SEMNEXUS_EMBEDDING_DIM: ${SEMNEXUS_EMBEDDING_DIM:-1024}
     depends_on:
       postgres:

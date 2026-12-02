@@ -12,6 +12,12 @@ services:
   oidc-fixture:
     image: semnexus:dev
     network_mode: service:core
+    environment:
+      PGHOST: postgres
+      PGPORT: ${PGPORT:-5432}
+      PGDATABASE: ${PGDATABASE:-semnexus}
+      PGUSER: ${PGUSER:-semnexus}
+      PGPASSWORD: ${PGPASSWORD:-semnexus}
     command: python tests/acceptance/oidc_fixture.py
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9876/.well-known/openid-configuration')"]

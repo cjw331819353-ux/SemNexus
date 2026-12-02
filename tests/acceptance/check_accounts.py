@@ -9,7 +9,6 @@ import psycopg
 
 BASE = "http://localhost/api/v1/"
 HEADERS = {"X-SemNexus-Client": "console"}
-DB = "postgres://semnexus:semnexus@postgres:5432/semnexus"
 
 
 def browser() -> httpx.Client:
@@ -84,7 +83,7 @@ def local_checks(admin: httpx.Client, invite: str) -> None:
     expect(activate(member, stale, password), 422)
     signed(member, activate(member, current, secrets.token_urlsafe(24)))
     expect(browser().post("auth/login", json={"username": "analyst", "password": password}), 401)
-    with psycopg.connect(DB) as db:
+    with psycopg.connect() as db:
         db.execute("UPDATE console_sessions SET expires_at=now() WHERE account_id=%s", [me["id"]])
     for path in ("domains", "datasources"):
         expect(member.get(path), 401)
