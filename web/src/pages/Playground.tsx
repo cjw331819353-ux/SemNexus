@@ -12,6 +12,7 @@ import {
   ValueMappingLine,
 } from "../components/common";
 import { DomainSelect } from "../components/DomainSelect";
+import { MetricTrial } from "../components/MetricTrial";
 import { tokens } from "../theme";
 
 const SAMPLES = ["上個月大客的GMV掉了多少", "最近7天拉新怎么样", "金主的流水", "毛力和营收同比"];
@@ -304,7 +305,7 @@ function SearchPanel({ domain }: { domain?: string }) {
   );
 }
 
-/** 語義調試頁：歸一化 + 混合檢索兩個標籤頁。 */
+/** 語義調試共用業務域選擇，切換域時清空試查詢的術語與結果。 */
 export default function PlaygroundPage() {
   const [domain, setDomain] = useState<string>();
   return (
@@ -315,6 +316,7 @@ export default function PlaygroundPage() {
         items={[
           { key: "normalize", label: "語義歸一化", children: <NormalizePanel domain={domain} /> },
           { key: "search", label: "混合檢索", children: <SearchPanel domain={domain} /> },
+          { key: "metric", label: "指標試查詢", children: <MetricTrial key={domain} domain={domain} /> },
         ]}
       />
     </div>

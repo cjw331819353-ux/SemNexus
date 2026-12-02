@@ -75,7 +75,7 @@ def test_metamodel_flow(api, ids):
     bad("x3", "attribute", {"entity": "nope", "kind": "measure"}, "術語不存在：nope")
     bad("x4", "attribute", {"kind": "measure", "colour": "red"}, "spec.colour: 不支持的字段")
     bad("x5", "attribute", {"entity": "order"}, "spec.kind: 必填")
-    bad("x6", "dimension", {"entity": "order", "kind": "measure"}, "dimension 類型的術語只能是 dimension 屬性")
+    bad("x6", "dimension", {"entity": "order", "kind": "measure"}, "dimension 類型的術語只能是 dimension 或 time 屬性")
     bad("x7", "time_expr", {"grain": "x"}, "time_expr 類型的術語沒有結構化定義")
     bad("x8", "concept", {"grain": "x"}, "spec.grain")
 
@@ -182,7 +182,8 @@ def test_metamodel_flow(api, ids):
     assert _issues(api, order["id"]) == []
     legacy = term("legacy_metric", "舊指標", "metric")
     v = ok(api.reader.post(f"{V1}/terms/{legacy['id']}:validate"))
-    assert v == {"term_id": legacy["id"], "valid": True, "issues": [], "modeled": False}
+    assert v == {"term_id": legacy["id"], "valid": True, "issues": [], "modeled": False,
+                 "warnings": [{"path": "aliases", "message": "公開術語尚未設定別名"}]}
     empty_rule = term("empty_rule", "空規則", "rule")
     assert any("rule 類型的術語必須有結構化定義" in i for i in _issues(api, empty_rule["id"]))
 
@@ -200,7 +201,12 @@ def test_metamodel_flow(api, ids):
     resp = api.writer.patch(f"{V1}/terms/{pay_amt['id']}", json={"term_type": "concept"})
     assert resp.status_code == 409 and "pay_amount" in resp.json()["detail"]
     resp = api.writer.patch(f"{V1}/terms/{pay_time['id']}", json={"term_type": "dimension"})
-    assert resp.status_code == 422 and "time" in resp.json()["detail"]
+    promoted = ok(resp)
+    if promoted["term_type"] == "attribute":
+        promoted = ok(api.reader.get(f"{V1}/terms/{pay_time['id']}/revision"))["preview"]
+    assert promoted["term_type"] == "dimension" and promoted["spec"]["kind"] == "time"
+    denied = api.writer.patch(f"{V1}/terms/{pay_amt['id']}", json={"term_type": "dimension"})
+    assert denied.status_code == 422 and "measure" in denied.json()["detail"]
     cleared = ok(api.writer.patch(f"{V1}/terms/{c1['id']}", json={"spec": None}))
     assert "spec" not in cleared
     full = ok(api.reader.get(f"{V1}/terms/{derived['id']}"))

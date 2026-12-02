@@ -452,6 +452,11 @@ func parseManifest(r *http.Request) ([]app.ManifestBinding, error) {
 			b.fail("version", "只支持 1")
 		}
 	}
+	return modelBindings(b)
+}
+
+// modelBindings shares physical mapping validation with the combined metamodel manifest.
+func modelBindings(b *body) ([]app.ManifestBinding, error) {
 	var items []app.ManifestBinding
 	if list, ok := b.rawList("bindings", true, 1, 5000); ok {
 		for i, raw := range list {

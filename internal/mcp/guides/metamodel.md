@@ -8,3 +8,6 @@
 - 維度或規則屬性的 `via` 按從事實實體出發的順序列出關係。相同目的實體有多個路徑時須明確選擇。`rejected` 關係的抽樣證據已發現基數反例。
 - 用 `get_entity_model` 讀取粒度、主鍵、屬性、關聯基數與 join_keys。舊發布回傳 `relations_recorded=false` 時，表示當時未記錄關聯鍵。
 - `modeled=false` 表示尚未登記結構化口徑。回答時可引用已發布的定義與綁定，計算細節需由術語負責人補齊。
+
+- 回答使用者時使用業務名稱；內部鍵、度量屬性及生成的分析模型用於解釋口徑。需要說明數據出處時，可從指標摘要的 `measure_columns` 讀取有權查看的表與欄位。
+- 將「近 30 天」解析為指標時間錨點上的 `time_range`，將「有效訂單」等限定條件填入 `query_metric.qualifiers`，將「華東」等已發布維度值填入 `dimension_values`。規則參數放在 `parameters[規則編碼]`。

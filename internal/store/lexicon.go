@@ -16,6 +16,7 @@ func OpenLexiconPool(ctx context.Context, main *pgxpool.Pool) (*pgxpool.Pool, er
 }
 
 // LexiconSnapshot 用單一 SQL 快照讀取版本、域及已發布詞條，讓版本號與內容屬於同一次提交視圖。
+// 只載入 public 術語：internal 的鍵、度量欄位等不是使用者詞彙，不應在分詞與匹配中出現。
 func LexiconSnapshot(ctx context.Context, pool *pgxpool.Pool) (json.RawMessage, error) {
 	var snapshot json.RawMessage
 	err := pool.QueryRow(ctx, `SELECT jsonb_build_object(
@@ -25,11 +26,11 @@ func LexiconSnapshot(ctx context.Context, pool *pgxpool.Pool) (json.RawMessage, 
 			SELECT t.id,t.code,t.name,t.name_en,t.term_type,t.domain_id,d.code AS domain_code,
 				s.path AS subject_path,t.definition
 			FROM term t JOIN business_domain d ON d.id=t.domain_id LEFT JOIN subject_area s ON s.id=t.subject_id
-			WHERE t.status='published') x),'[]'),
+			WHERE t.status='published' AND t.visibility='public') x),'[]'),
 		'aliases',coalesce((SELECT jsonb_agg(x ORDER BY x.binding_id) FROM (
 			SELECT b.term_id,a.text_norm,b.alias_type,b.scope_domain_id,b.weight,b.id AS binding_id,b.locale,b.ambiguous,b.clarification
 			FROM alias_binding b JOIN alias a ON a.id=b.alias_id JOIN term t ON t.id=b.term_id
-			WHERE b.status='published' AND t.status='published') x),'[]')
+			WHERE b.status='published' AND t.status='published' AND t.visibility='public') x),'[]')
 	)`).Scan(&snapshot)
 	return snapshot, err
 }
@@ -38,7 +39,7 @@ func LexiconSnapshot(ctx context.Context, pool *pgxpool.Pool) (json.RawMessage, 
 func ReleaseLexicon(ctx context.Context, pool *pgxpool.Pool, id int64) (json.RawMessage, error) {
 	var snapshot json.RawMessage
 	err := pool.QueryRow(ctx, `WITH items AS (
-		SELECT * FROM release_term WHERE release_id=$1 AND status='published'
+		SELECT * FROM release_term WHERE release_id=$1 AND status='published' AND visibility='public'
 	) SELECT jsonb_build_object('version',r.id,
 		'domains',coalesce((SELECT jsonb_object_agg(code,id) FROM business_domain),'{}'),
 		'terms',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'code',snapshot#>>'{term,code}',

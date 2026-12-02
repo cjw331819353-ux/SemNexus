@@ -33,7 +33,7 @@ export function DomainSelect(props: {
   }, [sole, props.value, props.onChange]);
   if (sole && (!props.value || props.value === sole.code)) return <span id={props.id}>{sole.name}</span>;
   return (
-    <Select id={props.id}
+    <Select id={props.id} showSearch optionFilterProp="label"
       value={props.value}
       onChange={props.onChange}
       allowClear={props.allowClear}

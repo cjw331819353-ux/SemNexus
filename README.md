@@ -54,7 +54,7 @@ curl -s localhost:8000/api/v1/normalize \
 
 ## 接入物理數據源（數據綁定層）
 
-支持 **MySQL、StarRocks、Oracle** 三種數據庫與 **OpenAPI** 接口。`make seed` 已演示完整流程：註冊 MySQL 數據源 `demo_dw`（Compose 的 `warehouse`）與 OpenAPI 數據源 `trade_api` → 同步表結構 / 接口 → 導入映射清單 [`scripts/demo/bindings.yaml`](scripts/demo/bindings.yaml)。接入自己的數據源：
+支持 **MySQL、StarRocks、Oracle** 三種數據庫與 **OpenAPI** 接口。`make seed` 會註冊 MySQL 數據源 `demo_dw` 與 OpenAPI 數據源 `trade_api`，同步後用 v3 清單建立電商模型、欄位綁定與發布。歷史版本 `demo-v1` 沿用原映射清單。[v3 演示清單](scripts/demo/metamodel-v3.yaml) · [簡化建模](docs/14-simplified-modeling.md)
 
 管理員可在「數據源」頁新增或編輯連線，也可以使用 REST。下例假設已將唯讀帳號密碼以 `SALES_DB_PASSWORD` 注入 Compose 的 `core` 與 `sync` 服務。
 

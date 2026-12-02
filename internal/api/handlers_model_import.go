@@ -41,12 +41,8 @@ func readModelTerm(b *body, typ, owner string) app.TermCreate {
 }
 
 // parseModelImport 展開第 11 章的分組清單，先校驗名稱、類型、重複項與關係的輸入格式。
-func parseModelImport(r *http.Request) (app.ModelImport, error) {
+func parseModelImport(b *body) (app.ModelImport, error) {
 	var in app.ModelImport
-	b, err := manifestBody(r)
-	if err != nil {
-		return in, err
-	}
 	in.Domain = deref(b.pattern("domain", true, domain.CodePattern))
 	in.Version = 1
 	if v := b.integer("version", false, false); v != nil {
@@ -56,7 +52,7 @@ func parseModelImport(r *http.Request) (app.ModelImport, error) {
 		}
 	}
 	for k := range b.m {
-		if !slices.Contains([]string{"version", "domain", "models", "hierarchies", "concepts", "dim_values", "term_relations", "entities", "attributes", "time_expressions", "rules", "metrics", "entity_relations"}, k) {
+		if !slices.Contains([]string{"bindings", "version", "domain", "models", "hierarchies", "concepts", "dim_values", "term_relations", "entities", "attributes", "time_expressions", "rules", "metrics", "entity_relations"}, k) {
 			b.fail(k, "不支持的清單字段")
 		}
 	}
@@ -92,7 +88,14 @@ func parseModelImport(r *http.Request) (app.ModelImport, error) {
 			JoinKeys: readJoinKeys(item, true), Description: item.str("description", false, true, 0, 0), SetJoinKeys: true, SetDescription: true})
 		readRelationRoles(item, &in.Relations[len(in.Relations)-1])
 	})
-	n := len(in.Terms) + len(in.Relations) + len(in.TermRelations)
+	if b.has("bindings") {
+		bindings, err := modelBindings(b)
+		if err != nil {
+			return in, err
+		}
+		in.Bindings = bindings
+	}
+	n := len(in.Bindings) + len(in.Terms) + len(in.Relations) + len(in.TermRelations)
 	if n < 1 || n > 5000 {
 		b.fail("清單", "必須提供 1 到 5000 個對象或關係")
 	}
@@ -110,7 +113,16 @@ func (s *Server) importMetamodel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	in, err := parseModelImport(r)
+	b, err := manifestBody(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if version := b.integer("version", false, false); version != nil && *version == 3 {
+		s.importSimpleManifest(w, r, p, b, dry)
+		return
+	}
+	in, err := parseModelImport(b)
 	if err != nil {
 		writeError(w, r, err)
 		return

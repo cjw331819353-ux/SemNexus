@@ -315,3 +315,17 @@ body,
 .form-options > summary { width: fit-content; cursor: pointer; color: var(--primary); padding: 6px 0; }
 .form-options[open] > summary { margin-bottom: 12px; }
 .form-options > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* 建模表單以內容的最小寬度換列，兩欄等高，單行控制項沿用相同高度。 */
+.modeling-layout { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 16px; align-items: stretch; }
+.modeling-layout section, .model-preview { padding: 24px; min-width: 0; border: 1px solid var(--ant-color-border-secondary, #dce1ed); border-radius: 12px; }
+.model-preview { background: #f6f8fd; align-content: start; }
+.model-preview h3, .model-stack h3 { margin: 0; }
+.model-preview small { display: block; color: #526076; overflow-wrap: anywhere; }
+.modeling-layout label:not(.ant-checkbox-wrapper), .modeling-layout fieldset { display: grid; gap: 8px; }
+.modeling-layout fieldset { min-width: 0; border: 1px solid #dce1ed; border-radius: 8px; padding: 12px; }
+.model-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,120px),1fr)); gap: 8px; align-items: center; }
+.model-controls .ant-select, .modeling-layout .ant-select { width: 100%; min-width: 0; }
+.modeling-layout .model-stack { align-content: start; }
+
+.model-controls > label:not(.ant-checkbox-wrapper) { display: grid; min-width: 0; gap: 6px; }

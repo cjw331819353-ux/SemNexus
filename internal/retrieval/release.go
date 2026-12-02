@@ -31,7 +31,7 @@ func IndexRelease(ctx context.Context, tx pgx.Tx, client *engine.Client, release
 			UNION ALL SELECT 'alias',a->>'text' FROM jsonb_array_elements(t.snapshot->'aliases') a
 			UNION ALL SELECT 'definition',concat_ws(' ',t.name,t.snapshot->'term'->>'definition',t.snapshot->'term'->>'formula')
 			WHERE concat(t.snapshot->'term'->>'definition',t.snapshot->'term'->>'formula')<>''
-		) d WHERE t.release_id=$1 AND t.status='published' ORDER BY t.id,d.kind,d.text`, release)
+		) d WHERE t.release_id=$1 AND t.status='published' AND t.visibility='public' ORDER BY t.id,d.kind,d.text`, release)
 		if err != nil {
 			return err
 		}

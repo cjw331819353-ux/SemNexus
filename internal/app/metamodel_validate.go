@@ -251,6 +251,13 @@ func (s *Service) ValidateTerm(ctx context.Context, tx pgx.Tx, id int64) (*Valid
 	if err := c.checkDrift(id); err != nil {
 		return nil, err
 	}
+	var needsAlias bool
+	if err := tx.QueryRow(ctx, "SELECT visibility='public' AND NOT EXISTS(SELECT FROM alias_binding WHERE term_id=$1 AND status IN ('draft','published')) FROM term WHERE id=$1", id).Scan(&needsAlias); err != nil {
+		return nil, err
+	}
+	if needsAlias {
+		c.warnings = append(c.warnings, Issue{Path: "aliases", Message: "公開術語尚未設定別名"})
+	}
 	out.Warnings = c.warnings
 	out.Issues = c.issues
 	if out.Issues == nil {
@@ -312,6 +319,13 @@ func (c *checker) checkAttribute(t *metaTerm) (bool, error) {
 	}
 	if a.IsKey && a.Kind != "identifier" {
 		c.add("spec.is_key", "主鍵屬性的種類必須是 identifier")
+	}
+	var physical *string
+	if err = c.tx.QueryRow(c.ctx, "SELECT extra->>'inferred_physical_type' FROM term WHERE id=$1", t.ID).Scan(&physical); err != nil {
+		return false, err
+	}
+	if physical != nil && a.DataType != nil && *a.DataType == "string" {
+		c.warnings = append(c.warnings, Issue{Path: "spec.data_type", Message: "未知物理類型 " + *physical + "，採用 string"})
 	}
 	if err := c.checkAttributeSemantics(t.ID, a); err != nil {
 		return false, err
@@ -512,6 +526,15 @@ func (c *checker) checkDims(t *metaTerm, m *metricDef, entity *int64) error {
 			return err
 		}
 		if a != nil && !a.groupable() {
+			if slices.Contains(a.Capabilities, "filter") {
+				allowed, err := c.inferredMetric(t.ID)
+				if err != nil {
+					return err
+				}
+				if allowed {
+					continue
+				}
+			}
 			c.add(fmt.Sprintf("spec.dimensions[%d]", i), "屬性未開放 group")
 		}
 	}
@@ -714,4 +737,11 @@ func validationError(issues []Issue) error {
 		msgs = append(msgs, i.Path+": "+i.Message)
 	}
 	return domain.Invalid("元模型校驗未通過：%s", strings.Join(msgs, "; "))
+}
+
+// inferredMetric identifies a published or draft simplified contract that can authorize filter-only dimensions.
+func (c *checker) inferredMetric(id int64) (bool, error) {
+	var yes bool
+	err := c.tx.QueryRow(c.ctx, `SELECT EXISTS(SELECT FROM term model JOIN term metric ON metric.id=$1 WHERE model.origin='generated' AND model.term_type='model' AND (model.generated_by=metric.id OR model.generated_by=metric.generated_by))`, id).Scan(&yes)
+	return yes, err
 }

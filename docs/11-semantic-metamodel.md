@@ -376,3 +376,10 @@ curl -s -H 'Authorization: Bearer dev-reader-key' \
 curl -s -H 'Authorization: Bearer dev-reader-key' \
   'http://localhost:8000/api/v1/models/ecommerce:sales_model?release=ecommerce@demo-v2'
 ```
+
+
+## 16. 五類業務詞彙與 v3 清單
+
+同一組實體、屬性、規則、指標與分析模型可由五類建模表單建立。關係採用時保存實際抽樣證據，生成的鍵、度量和計算模型跟隨主項審批。發布後，查詢根據分析角色和已核准的可用維度執行，解釋接口可展開這些依賴。
+
+`make seed` 以 v1 清單保留 `ecommerce@demo-v1`，再用 `scripts/demo/metamodel-v3.yaml` 建立 `ecommerce@demo-v2`。演示中的角色、層級及決策表沿用具名的完整定義。每個對象的 `fields` 同時指定物理欄位與語義屬性，新的清單可直接使用聚合簡寫、`values: auto` 與 `relations: auto`。原 v2 清單保留作為相容性對照。[簡化建模規格](14-simplified-modeling.md)

@@ -20,10 +20,10 @@ func applyRelationRows(ctx context.Context, tx pgx.Tx, owner int64, rows []entit
 		return err
 	}
 	for _, r := range rows {
-		_, err := tx.Exec(ctx, `INSERT INTO entity_relation AS e(id,from_entity_id,to_entity_id,name,cardinality,join_keys,description,created_by,from_role,to_role,label,inverse_label,optional)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		_, err := tx.Exec(ctx, `INSERT INTO entity_relation AS e(id,from_entity_id,to_entity_id,name,cardinality,join_keys,description,created_by,from_role,to_role,label,inverse_label,optional,verification_state,verified_at,evidence_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,coalesce(nullif($14,''),'unverified'),$15,$16)
  ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,cardinality=EXCLUDED.cardinality,join_keys=EXCLUDED.join_keys,description=EXCLUDED.description,from_role=EXCLUDED.from_role,to_role=EXCLUDED.to_role,label=EXCLUDED.label,inverse_label=EXCLUDED.inverse_label,optional=EXCLUDED.optional,
- verification_state=CASE WHEN (e.join_keys,e.cardinality) IS DISTINCT FROM (EXCLUDED.join_keys,EXCLUDED.cardinality) THEN 'stale' ELSE e.verification_state END,updated_at=now()`, r.ID, owner, r.To, r.Name, r.Cardinality, r.JoinKeys, r.Description, actor, r.FromRole, r.ToRole, r.Label, r.InverseLabel, r.Optional)
+ verification_state=CASE WHEN (e.join_keys,e.cardinality) IS DISTINCT FROM (EXCLUDED.join_keys,EXCLUDED.cardinality) THEN 'stale' ELSE e.verification_state END,updated_at=now()`, r.ID, owner, r.To, r.Name, r.Cardinality, r.JoinKeys, r.Description, actor, r.FromRole, r.ToRole, r.Label, r.InverseLabel, r.Optional, r.VerificationState, r.VerifiedAt, r.EvidenceID)
 		if err != nil {
 			return err
 		}

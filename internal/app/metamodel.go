@@ -588,7 +588,7 @@ func saveEntitySpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) 
 }
 
 // saveAttributeSpec 屬性：entity、kind、data_type、is_key、unit、time_grains。
-// dimension 類型的術語只能是 kind=dimension 的屬性（缺省即為 dimension）。
+// dimension 術語支援 dimension 與 time 兩種屬性，預設為 dimension。
 func saveAttributeSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReader) error {
 	entity, err := sr.ref("entity", "entity")
 	if err != nil {
@@ -602,8 +602,8 @@ func saveAttributeSpec(ctx context.Context, tx pgx.Tx, t *TermOut, sr *specReade
 			kind = ptr("dimension")
 		}
 	}
-	if t.TermType == "dimension" && kind != nil && *kind != "dimension" {
-		sr.r.fail(sr.key("kind"), "dimension 類型的術語只能是 dimension 屬性；其他種類請使用 attribute 類型")
+	if t.TermType == "dimension" && kind != nil && *kind != "dimension" && *kind != "time" {
+		sr.r.fail(sr.key("kind"), "dimension 類型的術語只能是 dimension 或 time 屬性；其他種類請使用 attribute 類型")
 	}
 	dataType := sr.str("data_type", domain.DataTypes, 0)
 	isKey := sr.boolean("is_key")

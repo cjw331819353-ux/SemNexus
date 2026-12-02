@@ -38,7 +38,9 @@ def test_import_and_release_consumers(api, ids):
                         "data_type": "integer",
                         "is_key": True,
                     },
-                    {"code": "amt", "name": "金額欄", "kind": "measure", "data_type": "decimal"},
+                    {"code": "amt", "name": "金額欄", "kind": "measure", "data_type": "decimal",
+                     # 度量屬性預設 internal（docs/14），明確公開以驗證發布內按數據集檢索。
+                     "visibility": "public"},
                     {"code": "state", "name": "狀態", "kind": "dimension", "data_type": "string"},
                 ],
             }

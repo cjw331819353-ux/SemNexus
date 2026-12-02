@@ -781,6 +781,27 @@
       }
      },
      {
+      "name": "visibility",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "enum": [
+          "public",
+          "internal"
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Visibility"
+      },
+      "description": "按可見性過濾"
+     },
+     {
       "name": "code",
       "in": "query",
       "required": false,
@@ -835,6 +856,34 @@
        "minimum": 1,
        "default": 20,
        "title": "Limit"
+      }
+     },
+     {
+      "name": "core",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "hide_generated",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "modeling_kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "dimension",
+        "qualifier"
+       ]
       }
      },
      {
@@ -4623,7 +4672,14 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/ModelImport"
+        "oneOf": [
+         {
+          "$ref": "#/components/schemas/ModelImport"
+         },
+         {
+          "$ref": "#/components/schemas/ShortManifest"
+         }
+        ]
        }
       },
       "application/yaml": {
@@ -4649,6 +4705,856 @@
      },
      "422": {
       "description": "清單格式錯誤或整批校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/entities": {
+   "post": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "modeling_entities",
+    "summary": "建立業務對象與主鍵、時間屬性",
+    "description": "需要 writer。questions 尚有項目時回傳 applied=false，回答後重送同一請求。",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShortEntity"
+       },
+       "example": {
+        "domain": "ecommerce",
+        "name": "訂單",
+        "dataset": "demo_dw:dw.v_order_detail"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelingResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "409": {
+      "description": "編碼或變更集發生衝突"
+     },
+     "422": {
+      "description": "輸入或元模型校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/metrics": {
+   "post": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "modeling_metrics",
+    "summary": "建立指標及可查詢的分析模型",
+    "description": "需要 writer。questions 尚有項目時回傳 applied=false，回答後重送同一請求。",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShortMetric"
+       },
+       "example": {
+        "domain": "ecommerce",
+        "name": "支付金額",
+        "code": "pay_amount",
+        "sum": "demo_dw:dw.v_order_detail.pay_amt",
+        "time_attr": "pay_time"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelingResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "409": {
+      "description": "編碼或變更集發生衝突"
+     },
+     "422": {
+      "description": "輸入或元模型校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/dimensions": {
+   "post": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "modeling_dimensions",
+    "summary": "從物理欄位建立維度",
+    "description": "需要 writer。questions 尚有項目時回傳 applied=false，回答後重送同一請求。",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShortDimension"
+       },
+       "example": {
+        "domain": "ecommerce",
+        "name": "會員等級",
+        "column": "demo_dw:dw.dim_customer.customer_level"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelingResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "409": {
+      "description": "編碼或變更集發生衝突"
+     },
+     "422": {
+      "description": "輸入或元模型校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/dimension-values": {
+   "post": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "modeling_dimension_values",
+    "summary": "預覽高頻值或建立選取的維度值和映射",
+    "description": "需要 writer。questions 尚有項目時回傳 applied=false，回答後重送同一請求。",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShortDimensionValues"
+       },
+       "example": {
+        "domain": "ecommerce",
+        "dimension": "ecommerce:buyer.level",
+        "values": [
+         {
+          "name": "金卡",
+          "values": [
+           "GOLD",
+           "VIP"
+          ]
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelingResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "409": {
+      "description": "編碼或變更集發生衝突"
+     },
+     "422": {
+      "description": "輸入或元模型校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/qualifiers": {
+   "post": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "modeling_qualifiers",
+    "summary": "推導限定條件的作用對象與參數",
+    "description": "需要 writer。questions 尚有項目時回傳 applied=false，回答後重送同一請求。",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShortQualifier"
+       },
+       "example": {
+        "domain": "ecommerce",
+        "name": "有效訂單",
+        "conditions": [
+         {
+          "column": "demo_dw:dw.v_order_detail.refund_days",
+          "op": "ge",
+          "value": {
+           "param": "days"
+          }
+         }
+        ],
+        "parameters": [
+         {
+          "code": "days",
+          "default": 7
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelingResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "409": {
+      "description": "編碼或變更集發生衝突"
+     },
+     "422": {
+      "description": "輸入或元模型校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/relation-suggestions:accept": {
+   "post": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "modeling_relation_suggestions_accept",
+    "summary": "採用已勾選的關係並記錄抽樣證據",
+    "description": "需要 writer。questions 尚有項目時回傳 applied=false，回答後重送同一請求。",
+    "parameters": [
+     {
+      "name": "dry_run",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "change_set",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AcceptModelRelations"
+       },
+       "example": {
+        "domain": "ecommerce",
+        "suggestions": [
+         {
+          "from": "order",
+          "to": "buyer",
+          "from_column": "buyer_id"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelingResult"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限"
+     },
+     "409": {
+      "description": "編碼或變更集發生衝突"
+     },
+     "422": {
+      "description": "輸入或元模型校驗失敗"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/datasets/{ref}/inference": {
+   "get": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "infer_dataset",
+    "summary": "推導欄位、主鍵、時間與實體種類",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "profile",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DatasetInference"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限；受限欄位樣本需 reviewer"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/datasets/{ref}/samples": {
+   "get": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "sample_model_column",
+    "summary": "讀取選定欄位的五個高頻樣本",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "column",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ModelSample"
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限；受限欄位樣本需 reviewer"
+     }
+    }
+   }
+  },
+  "/api/v1/modeling/entities/{ref}/relation-suggestions": {
+   "get": {
+    "tags": [
+     "簡化建模"
+    ],
+    "operationId": "suggest_model_relations",
+    "summary": "列出兩端欄位、實測基數及孤立鍵率",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "profile",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "X-API-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "建模結果",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "entity": {
+           "$ref": "#/components/schemas/ModelTermRef"
+          },
+          "suggestions": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ModelCandidateRelation"
+           }
+          },
+          "profiled": {
+           "type": "boolean"
+          },
+          "notes": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "需要 writer 權限；受限欄位樣本需 reviewer"
      }
     }
    }
@@ -10121,6 +11027,15 @@
        "string",
        "null"
       ]
+     },
+     "visibility": {
+      "type": "string",
+      "enum": [
+       "public",
+       "internal"
+      ],
+      "title": "Visibility",
+      "description": "public 為使用者詞彙（進入檢索與詞典）；internal 為計算管線（鍵、關聯鍵、度量欄位），不進入檢索。未指定時：沒有別名、種類不是 dimension / time 的屬性為 internal，其餘為 public。"
      }
     },
     "type": "object",
@@ -10325,6 +11240,41 @@
        "string",
        "null"
       ]
+     },
+     "visibility": {
+      "type": "string",
+      "enum": [
+       "public",
+       "internal"
+      ],
+      "title": "Visibility",
+      "description": "public 為使用者詞彙（進入檢索與詞典）；internal 為計算管線（鍵、關聯鍵、度量欄位），不進入檢索。未指定時：沒有別名、種類不是 dimension / time 的屬性為 internal，其餘為 public。"
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "manual",
+       "generated"
+      ],
+      "title": "Origin",
+      "description": "manual 為手建；generated 為簡化建模推導。只讀，不進入版本快照。"
+     },
+     "generated_by": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generated By",
+      "description": "生成此術語的主項術語 id。只讀。"
+     },
+     "review_batch": {
+      "type": "string",
+      "readOnly": true,
+      "description": "術語詳情中可開啟的待審批次編碼。"
      }
     },
     "type": "object",
@@ -10550,6 +11500,15 @@
        "string",
        "null"
       ]
+     },
+     "visibility": {
+      "type": "string",
+      "enum": [
+       "public",
+       "internal"
+      ],
+      "title": "Visibility",
+      "description": "public 為使用者詞彙（進入檢索與詞典）；internal 為計算管線（鍵、關聯鍵、度量欄位），不進入檢索。未指定時：沒有別名、種類不是 dimension / time 的屬性為 internal，其餘為 public。"
      }
     },
     "type": "object",
@@ -11151,6 +12110,44 @@
       "items": {
        "$ref": "#/components/schemas/HierarchySpec"
       }
+     },
+     "bindings": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "term": {
+         "type": "string"
+        },
+        "dataset": {
+         "type": "string"
+        },
+        "field": {
+         "type": "string"
+        },
+        "role": {
+         "type": "string"
+        },
+        "operator": {
+         "type": "string"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": [
+           "string",
+           "number",
+           "boolean"
+          ]
+         }
+        }
+       },
+       "required": [
+        "term",
+        "dataset",
+        "field"
+       ]
+      }
      }
     },
     "required": [
@@ -11221,6 +12218,15 @@
         }
        }
       }
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelQuestion"
+      }
+     },
+     "expanded": {
+      "$ref": "#/components/schemas/ModelImport"
      }
     },
     "required": [
@@ -12650,6 +13656,14 @@
       "type": "string",
       "readOnly": true,
       "description": "術語名稱"
+     },
+     "parent_term_id": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "readOnly": true,
+      "description": "內部衍生項的審核主項"
      }
     }
    },
@@ -12862,6 +13876,22 @@
       "minimum": 1,
       "maximum": 500,
       "default": 100
+     },
+     "qualifiers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 32,
+      "description": "當次發布內可達的公開限定條件，可用 parameters 覆蓋其參數。"
+     },
+     "dimension_values": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 32,
+      "description": "依已發布值映射與模型 filter 權限套用的維度值。"
      }
     },
     "required": [
@@ -12990,6 +14020,977 @@
      "baseline_checks"
     ],
     "additionalProperties": false
+   },
+   "ModelQuestion": {
+    "type": "object",
+    "properties": {
+     "field": {
+      "type": "string"
+     },
+     "prompt": {
+      "type": "string"
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "value": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "extra": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "field",
+     "prompt"
+    ]
+   },
+   "ModelSample": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "type": [
+       "string",
+       "number",
+       "boolean"
+      ]
+     },
+     "count": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "value",
+     "count"
+    ]
+   },
+   "ModelCandidateRelation": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "$ref": "#/components/schemas/ModelTermRef"
+     },
+     "to": {
+      "$ref": "#/components/schemas/ModelTermRef"
+     },
+     "from_column": {
+      "type": "string"
+     },
+     "to_column": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "score": {
+      "type": "number"
+     },
+     "reasons": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "recommended",
+       "needs_review",
+       "unverified"
+      ]
+     },
+     "cardinality": {
+      "type": "string"
+     },
+     "profile": {
+      "type": "object"
+     },
+     "existing_relation": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "from",
+     "to",
+     "from_column",
+     "to_column",
+     "status"
+    ]
+   },
+   "ModelSelectedRelation": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "to": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "$ref": "#/components/schemas/ModelTermRef"
+       }
+      ]
+     },
+     "from_column": {
+      "type": "string"
+     },
+     "to_column": {
+      "type": "string"
+     },
+     "confirm": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "from",
+     "to",
+     "from_column"
+    ]
+   },
+   "ModelObject": {
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "term_type": {
+      "type": "string"
+     },
+     "visibility": {
+      "type": "string",
+      "enum": [
+       "public",
+       "internal"
+      ]
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "create",
+       "update",
+       "reuse"
+      ]
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "user",
+       "metadata",
+       "profile",
+       "heuristic"
+      ]
+     },
+     "confidence": {
+      "type": "string",
+      "enum": [
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "parent": {
+      "type": "string"
+     },
+     "spec": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "code",
+     "name",
+     "term_type",
+     "action",
+     "source",
+     "confidence"
+    ]
+   },
+   "ModelingResult": {
+    "type": "object",
+    "properties": {
+     "applied": {
+      "type": "boolean"
+     },
+     "change_set": {
+      "type": "string"
+     },
+     "objects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelObject"
+      }
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelQuestion"
+      }
+     },
+     "issues": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "suggestions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelCandidateRelation"
+      }
+     },
+     "samples": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelSample"
+      }
+     },
+     "predicate": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "applied",
+     "change_set",
+     "objects",
+     "questions",
+     "issues"
+    ]
+   },
+   "ModelCondition": {
+    "type": "object",
+    "properties": {
+     "dimension": {
+      "type": "string"
+     },
+     "column": {
+      "type": "string"
+     },
+     "dataset": {
+      "type": "string"
+     },
+     "op": {
+      "type": "string"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": [
+         "string",
+         "number",
+         "boolean"
+        ]
+       },
+       {
+        "type": "object",
+        "properties": {
+         "param": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "param"
+        ]
+       }
+      ]
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "type": [
+        "string",
+        "number",
+        "boolean"
+       ]
+      }
+     }
+    }
+   },
+   "ShortEntity": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "table": {
+      "type": "string"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      ]
+     },
+     "time": {
+      "type": "string"
+     },
+     "temporal_mode": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ShortFormBase"
+     }
+    ]
+   },
+   "ShortMetric": {
+    "type": "object",
+    "properties": {
+     "column": {
+      "type": "string"
+     },
+     "dataset": {
+      "type": "string"
+     },
+     "aggregation": {
+      "type": "string",
+      "enum": [
+       "sum",
+       "count",
+       "count_distinct",
+       "avg",
+       "min",
+       "max",
+       "first",
+       "last"
+      ]
+     },
+     "formula": {
+      "type": "string"
+     },
+     "base": {
+      "type": "string"
+     },
+     "entity": {
+      "type": "string"
+     },
+     "filters": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "time_period": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string"
+     },
+     "time_attr": {
+      "type": "string"
+     },
+     "comparison": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "object"
+       }
+      ]
+     },
+     "via": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "sum": {
+      "type": "string"
+     },
+     "count": {
+      "type": "string"
+     },
+     "count_distinct": {
+      "type": "string"
+     },
+     "avg": {
+      "type": "string"
+     },
+     "min": {
+      "type": "string"
+     },
+     "max": {
+      "type": "string"
+     },
+     "first": {
+      "type": "string"
+     },
+     "last": {
+      "type": "string"
+     },
+     "dimension_paths": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "description": "依維度編碼保存路徑問題的答案。"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ShortFormBase"
+     }
+    ]
+   },
+   "ShortDimension": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "column": {
+      "type": "string"
+     },
+     "entity": {
+      "type": "string"
+     },
+     "via": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "values": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "auto"
+        ]
+       },
+       {
+        "type": "array",
+        "items": {
+         "anyOf": [
+          {
+           "type": [
+            "string",
+            "number",
+            "boolean"
+           ]
+          },
+          {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "name": {
+             "type": "string"
+            },
+            "aliases": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "values": {
+             "type": "array",
+             "items": {
+              "type": [
+               "string",
+               "number",
+               "boolean"
+              ]
+             }
+            },
+            "value": {
+             "type": [
+              "string",
+              "number",
+              "boolean"
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "routes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "name",
+        "via"
+       ],
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "code": {
+         "type": "string"
+        },
+        "via": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      "minItems": 2,
+      "maxItems": 16
+     }
+    },
+    "required": [
+     "name",
+     "column"
+    ],
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ShortFormBase"
+     }
+    ]
+   },
+   "ShortDimensionValues": {
+    "type": "object",
+    "properties": {
+     "dimension": {
+      "type": "string"
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": [
+          "string",
+          "number",
+          "boolean"
+         ]
+        },
+        {
+         "type": "object",
+         "properties": {
+          "code": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "aliases": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "values": {
+           "type": "array",
+           "items": {
+            "type": [
+             "string",
+             "number",
+             "boolean"
+            ]
+           }
+          },
+          "value": {
+           "type": [
+            "string",
+            "number",
+            "boolean"
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     "from_column": {
+      "type": "boolean"
+     },
+     "top_n": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
+     }
+    },
+    "required": [
+     "dimension"
+    ],
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ShortFormBase"
+     }
+    ]
+   },
+   "ShortQualifier": {
+    "type": "object",
+    "properties": {
+     "entity": {
+      "type": "string"
+     },
+     "conditions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelCondition"
+      }
+     },
+     "parameters": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "data_type": {
+         "type": "string"
+        },
+        "default": {
+         "type": [
+          "string",
+          "number",
+          "boolean"
+         ]
+        },
+        "required": {
+         "type": "boolean"
+        }
+       }
+      }
+     }
+    },
+    "required": [
+     "name",
+     "conditions"
+    ],
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ShortFormBase"
+     }
+    ]
+   },
+   "AcceptModelRelations": {
+    "type": "object",
+    "properties": {},
+    "required": [
+     "suggestions"
+    ],
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ShortFormBase"
+     }
+    ]
+   },
+   "DatasetInference": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "dataset_id": {
+      "type": "integer"
+     },
+     "source": {
+      "type": "string"
+     },
+     "dialect": {
+      "type": "string"
+     },
+     "columns": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "keys": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "time_attrs": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "shape": {
+      "type": "object"
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelQuestion"
+      }
+     },
+     "profiled": {
+      "type": "boolean"
+     },
+     "notes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "ShortManifest": {
+    "type": "object",
+    "properties": {
+     "entities": {
+      "$ref": "#/components/schemas/ModelImport/properties/entities"
+     },
+     "attributes": {
+      "$ref": "#/components/schemas/ModelImport/properties/attributes"
+     },
+     "time_expressions": {
+      "$ref": "#/components/schemas/ModelImport/properties/time_expressions"
+     },
+     "rules": {
+      "$ref": "#/components/schemas/ModelImport/properties/rules"
+     },
+     "entity_relations": {
+      "$ref": "#/components/schemas/ModelImport/properties/entity_relations"
+     },
+     "concepts": {
+      "$ref": "#/components/schemas/ModelImport/properties/concepts"
+     },
+     "dim_values": {
+      "$ref": "#/components/schemas/ModelImport/properties/dim_values"
+     },
+     "term_relations": {
+      "$ref": "#/components/schemas/ModelImport/properties/term_relations"
+     },
+     "models": {
+      "$ref": "#/components/schemas/ModelImport/properties/models"
+     },
+     "hierarchies": {
+      "$ref": "#/components/schemas/ModelImport/properties/hierarchies"
+     },
+     "bindings": {
+      "$ref": "#/components/schemas/ModelImport/properties/bindings"
+     },
+     "version": {
+      "const": 3
+     },
+     "domain": {
+      "type": "string"
+     },
+     "objects": {
+      "type": "array",
+      "items": {
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/ShortEntity"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "spec": {
+           "type": "object"
+          },
+          "fields": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "column": {
+              "type": "string"
+             },
+             "code": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "kind": {
+              "type": "string"
+             },
+             "role": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "column",
+             "name",
+             "kind"
+            ]
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "relations": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "auto"
+        ]
+       },
+       {
+        "type": "array",
+        "items": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/ModelSelectedRelation"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "dimensions": {
+      "type": "array",
+      "items": {
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/ShortDimension"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "spec": {
+           "type": "object"
+          }
+         }
+        }
+       ]
+      }
+     },
+     "qualifiers": {
+      "type": "array",
+      "items": {
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/ShortQualifier"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "spec": {
+           "type": "object"
+          }
+         }
+        }
+       ]
+      }
+     },
+     "metrics": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/ShortMetric"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "spec": {
+             "type": "object"
+            }
+           }
+          }
+         ]
+        },
+        {
+         "$ref": "#/components/schemas/ModelImport/properties/metrics/items"
+        }
+       ]
+      }
+     }
+    },
+    "required": [
+     "version",
+     "domain"
+    ]
+   },
+   "ShortFormBase": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "aliases": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "definition": {
+      "type": "string"
+     },
+     "suggestions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelSelectedRelation"
+      }
+     },
+     "change_set": {
+      "type": "string"
+     }
+    }
    }
   }
  }

@@ -1,0 +1,68 @@
+version: 3
+domain: ecommerce
+objects:
+  - {code: order, name: 订单, table: 'demo_dw:dw.v_order_detail', key: order_id, spec: {entity_kind: transaction, temporal_mode: event, event_time_attr: order.pay_time, timezone: Asia/Shanghai, grain: 一行一笔订单},
+     fields: [{column: order_id, name: 订单编号, kind: identifier, code: id, is_key: true}, {column: buyer_id, name: 订单买家编号, kind: identifier},
+              {column: order_status, name: 订单状态, kind: dimension, code: status, value_domain: {kind: enumeration}}, {column: pay_amt, name: 订单实付金额, kind: measure, unit: 元},
+              {column: pay_time, name: 支付时间, kind: time, time_grains: [day, month]}, {column: cost_amt, name: 订单成本, kind: measure, code: cost},
+              {column: refund_amt, name: 退款金额, kind: measure, code: refund}, {column: refund_days, name: 距退款天数, kind: measure, role: filter},
+              {column: region_id, name: 收货区域编号, kind: identifier, code: region}, {column: store_id, name: 门店编号, kind: identifier, code: store},
+              {column: product_id, name: 商品编号, kind: identifier, code: product}, {column: pay_day, name: 支付日期, kind: time, code: day, role: key}]}
+  - {code: buyer, name: 买家, table: 'demo_dw:dw.dim_customer', key: customer_id, spec: {grain: 一行一位买家},
+     fields: [{column: customer_id, name: 买家编号, kind: identifier, code: id, is_key: true}, {column: customer_level, name: 会员等级, kind: dimension, code: level}]}
+  - {code: region, name: 区域, table: 'demo_dw:dw.dim_region', key: id, spec: {},
+     fields: [{column: id, name: 区域编号, kind: identifier, is_key: true}, {column: province, name: 省, kind: dimension}, {column: city, name: 城市, kind: dimension}]}
+  - {code: store, name: 门店, table: 'demo_dw:dw.dim_store', key: id, spec: {},
+     fields: [{column: id, name: 门店编号, kind: identifier, is_key: true}, {column: region_id, name: 门店区域编号, kind: identifier, code: region}]}
+  - {code: product, name: 商品, table: 'demo_dw:dw.dim_product', key: id, spec: {},
+     fields: [{column: id, name: 商品编号, kind: identifier, is_key: true}, {column: category, name: 商品类别, kind: dimension}]}
+  - {code: calendar, name: 日期, table: 'demo_dw:dw.dim_date', key: day_key, spec: {},
+     fields: [{column: day_key, name: 日期键, kind: identifier, code: id, is_key: true}, {column: year_no, name: 年, kind: dimension, code: year},
+              {column: month_key, name: 年月, kind: dimension, code: month}, {column: day_key, name: 日, kind: time, code: day}]}
+  - {code: stock, name: 库存快照, table: 'demo_dw:dw.inventory', key: id, spec: {temporal_mode: snapshot, snapshot_time_attr: stock.day},
+     fields: [{column: id, name: 快照编号, kind: identifier, is_key: true}, {column: stock_day, name: 快照日期, kind: time, code: day}, {column: qty, name: 库存数量, kind: measure}]}
+attributes: [{code: buyer.mobile, name: 手机号, kind: descriptive, data_type: string, sensitivity: restricted, semantic_role: contact, entity: buyer}]
+concepts: [{code: completed_sale, name: 成交, concept_kind: event, inclusion: 订单已付款并完成交易, exclusion: 取消或全额退款的订单, positive_examples: [已签收且付款的订单], negative_examples: [付款后全额退还的订单], aliases: [{text: 流水, locale: zh, ambiguous: true, clarification: 您指的是成交金额还是资金收付流水？}]}]
+hierarchies: [{code: date_levels, name: 日期层级, levels: [{attr: calendar.year}, {attr: calendar.month}, {attr: calendar.day}]},
+  {code: geo_levels, name: 地区层级, levels: [{attr: region.province}, {attr: region.city}]}]
+dim_values: [{code: tier_gold, name: 黄金客户}, {code: tier_regular, name: 普通客户}, {code: order_state_paid, name: PAID}, {code: order_state_shipped, name: SHIPPED},
+  {code: order_state_done, name: DONE}]
+term_relations: [{from: tier_gold, to: buyer.level, rel_type: value_of}, {from: tier_regular, to: buyer.level, rel_type: value_of},
+  {from: order_state_paid, to: order.status, rel_type: value_of}, {from: order_state_shipped, to: order.status, rel_type: value_of},
+  {from: order_state_done, to: order.status, rel_type: value_of}]
+entity_relations: [{from: order, to: buyer, name: placed_by, cardinality: many_to_one, join_keys: [{from: order.buyer_id, to: buyer.id}]},
+  {from: order, to: region, name: delivery, label: 收货区域, inverse_label: 收件订单, to_role: delivery_region, cardinality: many_to_one, join_keys: [{from: order.region, to: region.id}]},
+  {from: order, to: store, name: sold_at, cardinality: many_to_one, join_keys: [{from: order.store, to: store.id}]},
+  {from: store, to: region, name: store_region, label: 门店区域, cardinality: many_to_one, join_keys: [{from: store.region, to: region.id}]},
+  {from: order, to: product, name: ordered_product, cardinality: many_to_one, join_keys: [{from: order.product, to: product.id}]},
+  {from: order, to: calendar, name: paid_on, cardinality: many_to_one, join_keys: [{from: order.day, to: calendar.id}]},
+  {from: buyer, to: order, name: incorrect_single_order, label: 基数反例, cardinality: many_to_one, join_keys: [{from: buyer.id, to: order.buyer_id}]}]
+time_expressions: [{code: last_12_months, name: 近十二个月}, {code: last_30_days, name: 近三十天, definition: 含基准日在内的最近 30 个自然日}]
+qualifiers: [{code: valid_order, name: 有效订单, parameters: [{code: refund_window_days, default: 7}], conditions: [{column: demo_dw:dw.v_order_detail.refund_days, op: ge, value: {param: refund_window_days}}], spec: {explanation: '退款观察期为 {refund_window_days} 天'}}]
+rules: [{code: customer_tier, name: 客户等级, kind: classification, entity: buyer, target_attr: buyer.level, decision: {hit_policy: first, input: {metric: spend_12m}, rows: [{when: {op: ge, values: [50000]}, output: tier_gold}], default_output: tier_regular}, explanation: '依据 {spend_12m} 判定 {output}'},
+  {code: paid_order, name: 已支付订单, kind: filter, entity: order, condition: {attr: order.status, op: in, values: [PAID, SHIPPED, DONE]}}]
+metrics:
+  - {code: pay_amount, name: 支付金额, kind: atomic, measure: order.pay_amt, aggregation: sum, dimensions: &sales_dims [order.status, buyer.level, buyer.id, product.category, date_levels, {attr: geo_levels, via: [delivery]}], default_time_grain: day, unit: 元}
+  - {code: spend_12m, name: 近十二月消费, base: pay_amount, filters: [valid_order], period: last_12_months}
+  - {code: pay_buyers, name: 支付买家数, kind: atomic, measure: order.buyer_id, aggregation: count_distinct, dimensions: [buyer.level], unit: 人}
+  - {code: pay_amount_30d, name: 近三十天已支付金额, base: pay_amount, filters: [paid_order], period: last_30_days, spec: {unit: 元}}
+  - {code: avg_order_value, name: 客单价, formula: '{pay_amount} / {pay_buyers}', definition: 支付金额除以去重支付买家数, spec: {zero_division: 'null', unit: 元/人}}
+  - {code: cost_amount, name: 总成本, kind: atomic, measure: order.cost, aggregation: sum, dimensions: *sales_dims}
+  - {code: refund_amount, name: 退款额, kind: atomic, measure: order.refund, aggregation: sum, dimensions: *sales_dims}
+  - {code: sales_amount, name: 销售额, formula: '{pay_amount} - {refund_amount}'}
+  - {code: gross_profit, name: 毛利, formula: '{sales_amount} - {cost_amount}'}
+  - {code: profit_rate, name: 利润率, formula: '{gross_profit} / {sales_amount}', spec: {ratio: true, null_policy: ignore, zero_division: 'null'}}
+  - {code: pay_amount_yoy, name: 支付金额同比, base: pay_amount, comparison: {offset: yoy, output: ratio}, spec: {zero_division: 'null'}}
+  - {code: stock_qty, name: 期末库存, kind: atomic, measure: stock.qty, aggregation: last, dimensions: [stock.day], non_additive_dimensions: [stock.day]}
+models:
+  - {code: sales_model, name: 销售分析模型, model_kind: analytical, fact_entity: order, metrics: [sales_amount, profit_rate, pay_amount_yoy],
+     roles: [{role_code: buyer_role, role_kind: dimension, entity: buyer, via: [placed_by]},
+             {role_code: product_role, role_kind: dimension, entity: product, via: [ordered_product]},
+             {role_code: delivery_region, role_kind: dimension, entity: region, via: [delivery]},
+             {role_code: store_region, role_kind: dimension, entity: region, via: [sold_at, store_region]},
+             {role_code: payment_date, role_kind: time, entity: calendar, via: [paid_on]}],
+     dimensions: [{role_code: buyer_role, attr: buyer.level, operations: [filter, group]},
+                  {role_code: product_role, attr: product.category, operations: [group, sort]},
+                  {role_code: delivery_region, attr: region.city, operations: [filter, group]},
+                  {role_code: store_region, attr: region.city, operations: [group], metrics: [sales_amount]},
+                  {role_code: payment_date, attr: calendar.day, operations: [filter, group, sort]}]}

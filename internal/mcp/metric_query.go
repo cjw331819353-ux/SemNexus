@@ -28,14 +28,18 @@ func (s *server) registerMetricQuery(srv *sdk.Server) {
 	schema := object(map[string]*jsonschema.Schema{
 		"model": prop("string", "多個模型可查此指標時，指定模型的 domain:code 或字串 ID"), "metric": prop("string", "模型成員的指標編碼或字串 ID"),
 		"release": prop("string", "domain@tag，預設使用模型域的啟用發布"), "dimensions": queryList(dim(nil), 8),
-		"filters":    queryList(dim(map[string]*jsonschema.Schema{"op": enumOf(prop("string", "比較方式"), domain.ConditionOps...), "values": queryList(&jsonschema.Schema{}, 100)}, "op"), 32),
-		"time_range": object(map[string]*jsonschema.Schema{"start": prop("string", "包含的起日 YYYY-MM-DD"), "end": prop("string", "包含的迄日 YYYY-MM-DD")}, "start", "end"),
-		"order_by":   queryList(dim(map[string]*jsonschema.Schema{"desc": prop("boolean", "降序")}), 8),
-		"parameters": prop("object", "依規則編碼提供參數覆寫"), "limit": intRange(prop("integer", "最多回傳幾組，預設 100"), 1, 500),
+		"dimension_values": queryList(prop("string", "已發布的維度值編碼"), 32),
+		"qualifiers":       queryList(prop("string", "已發布的限定條件編碼"), 32),
+		"filters":          queryList(dim(map[string]*jsonschema.Schema{"op": enumOf(prop("string", "比較方式"), domain.ConditionOps...), "values": queryList(&jsonschema.Schema{}, 100)}, "op"), 32),
+		"time_range":       object(map[string]*jsonschema.Schema{"start": prop("string", "包含的起日 YYYY-MM-DD"), "end": prop("string", "包含的迄日 YYYY-MM-DD")}, "start", "end"),
+		"order_by":         queryList(dim(map[string]*jsonschema.Schema{"desc": prop("boolean", "降序")}), 8),
+		"parameters":       prop("object", "依規則編碼提供參數覆寫"), "limit": intRange(prop("integer", "最多回傳幾組，預設 100"), 1, 500),
 	}, "metric")
 	schema.AdditionalProperties = &jsonschema.Schema{Not: &jsonschema.Schema{}}
 	schema.Properties["time_range"].AdditionalProperties = schema.AdditionalProperties
 	schema.Properties["dimensions"].Description = "依指定順序分組的模型角色屬性"
+	schema.Properties["dimension_values"].Description = "依發布的維度值映射過濾資料"
+	schema.Properties["qualifiers"].Description = "套用在各度量上的發布限定條件"
 	schema.Properties["filters"].Description = "以 AND 結合的角色維度條件"
 	schema.Properties["time_range"].Description = "套用在已發布時間錨點上的日期範圍，包含起訖日"
 	schema.Properties["order_by"].Description = "已投影且獲授權排序的角色維度"

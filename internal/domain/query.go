@@ -32,15 +32,17 @@ type QueryRange struct {
 
 // QuerySpec 是 REST 與 MCP 共用的發布級查詢輸入。參數以規則編碼分隔命名空間。
 type QuerySpec struct {
-	Model      string                    `json:"model,omitempty"`
-	Metric     string                    `json:"metric"`
-	Release    string                    `json:"release,omitempty"`
-	Dimensions []QueryDimension          `json:"dimensions,omitempty"`
-	Filters    []QueryFilter             `json:"filters,omitempty"`
-	TimeRange  *QueryRange               `json:"time_range,omitempty"`
-	Order      []QueryOrder              `json:"order_by,omitempty"`
-	Parameters map[string]map[string]any `json:"parameters,omitempty"`
-	Limit      int                       `json:"limit,omitempty"`
+	DimensionValues []string                  `json:"dimension_values,omitempty"`
+	Qualifiers      []string                  `json:"qualifiers,omitempty"`
+	Model           string                    `json:"model,omitempty"`
+	Metric          string                    `json:"metric"`
+	Release         string                    `json:"release,omitempty"`
+	Dimensions      []QueryDimension          `json:"dimensions,omitempty"`
+	Filters         []QueryFilter             `json:"filters,omitempty"`
+	TimeRange       *QueryRange               `json:"time_range,omitempty"`
+	Order           []QueryOrder              `json:"order_by,omitempty"`
+	Parameters      map[string]map[string]any `json:"parameters,omitempty"`
+	Limit           int                       `json:"limit,omitempty"`
 }
 
 // UnmarshalJSON 讓 REST 和 MCP 保留數值參數的原始精度，並以相同規則拒絕未知的查詢欄位。

@@ -29,9 +29,10 @@ const HasBindingSQL = `t.id IN (
 	SELECT b.term_id FROM value_mapping b JOIN dataset_field f ON f.id=b.field_id
 	JOIN dataset d ON d.id=f.dataset_id WHERE d.id=@dataset AND f.sync_state='active' AND d.sync_state='active')`
 
-// predicates 以當前術語狀態和主題路徑過濾，即使索引仍在等待刷新也不會返回已廢棄的術語。
+// predicates 以當前術語狀態、可見性和主題路徑過濾，即使索引仍在等待刷新，
+// 也不會返回已廢棄或剛降為 internal 的術語。
 func predicates(f Filter) (string, pgx.NamedArgs) {
-	where := []string{"t.status='published'"}
+	where := []string{"t.status='published'", "t.visibility='public'"}
 	args := pgx.NamedArgs{}
 	if f.ReleaseID != 0 {
 		where = append(where, "t.release_id=@release")

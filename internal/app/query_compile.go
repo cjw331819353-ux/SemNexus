@@ -18,7 +18,10 @@ type queryMember struct {
 	attr *TermRefOut
 }
 type queryCompiler struct {
-	replay *baselineReplay
+	rootID         int64
+	selectedValues []int64
+	directRules    map[int64]bool
+	replay         *baselineReplay
 	*queryCatalog
 	spec    domain.QuerySpec
 	allowed []*TermRefOut // 已選指標准許的維度，供執行與基準比對共同消歧。
@@ -384,7 +387,7 @@ func (q *queryCompiler) rule(s *queryScan, id int64, depth int) (string, error) 
 }
 
 // valueCondition 用已發布的 value_of 及對應來源值映射將 dim_value 規則轉為具型別的條件。
-func (q *queryCompiler) valueCondition(s *queryScan, id int64) (string, error) {
+func (q *queryCompiler) valueCondition(s *queryScan, id int64, direct bool) (string, error) {
 	t, err := q.asset(id)
 	if err != nil {
 		return "", err
@@ -408,7 +411,17 @@ func (q *queryCompiler) valueCondition(s *queryScan, id int64) (string, error) {
 		return "", domain.Invalid("取值 %s 需要唯一的 value_of 屬性", t.Code)
 	}
 	owner := owners[0]
-	col, err := q.column(s, owner.ID, nil, false, 0)
+	var via []string
+	bridge := false
+	if direct {
+		member, err := q.authorized(domain.QueryDimension{Attr: owner.Domain + ":" + owner.Code}, "filter", q.rootID, q.allowed)
+		if err != nil {
+			return "", err
+		}
+		via = member.role.Via
+		bridge = member.role.Kind == "bridge"
+	}
+	col, err := q.column(s, owner.ID, via, bridge, 0)
 	if err != nil {
 		return "", err
 	}
@@ -483,7 +496,7 @@ func (q *queryCompiler) condition(s *queryScan, n *domain.Condition, params map[
 		if err != nil {
 			return "", err
 		}
-		return q.valueCondition(s, r.ID)
+		return q.valueCondition(s, r.ID, false)
 	}
 	r, err := attrRef(n.Attr)
 	if err != nil {
@@ -544,7 +557,32 @@ func (q *queryCompiler) leaf(t *TermOut, m *MetricSpecOut, ctx metricContext) (m
 		}
 		where = append(where, p)
 	}
+	for _, id := range q.selectedValues {
+		p, err := q.valueCondition(s, id, true)
+		if err != nil {
+			return metricExpr{}, err
+		}
+		where = append(where, p)
+	}
 	for _, id := range ctx.rules {
+		if q.directRules[id] {
+			rule, err := q.asset(id)
+			if err != nil {
+				return metricExpr{}, err
+			}
+			measure, err := q.asset(m.Measure.ID)
+			if err != nil {
+				return metricExpr{}, err
+			}
+			subject := measure.Spec.(*AttributeSpecOut).Entity
+			ruleSpec, ok := rule.Spec.(*RuleSpecOut)
+			if !ok || ruleSpec.Entity == nil || subject == nil {
+				return metricExpr{}, domain.Invalid("限定條件與度量都需要作用對象")
+			}
+			if _, err = q.path(subject.ID, ruleSpec.Entity.ID, nil, false); err != nil {
+				return metricExpr{}, err
+			}
+		}
 		p, err := q.rule(s, id, 0)
 		if err != nil {
 			return metricExpr{}, err
@@ -807,7 +845,63 @@ func (q *queryCompiler) numericResult(id int64, depth int) (bool, error) {
 
 // compile pivots each aggregate onto shared group keys, then computes the formula and applies deterministic result limits.
 func (q *queryCompiler) compile(id int64, w queryWindow) (connectors.MetricSQL, error) {
-	x, err := q.metric(id, metricContext{window: w}, 0)
+	q.rootID = id
+	if len(q.spec.DimensionValues) > 32 {
+		return connectors.MetricSQL{}, domain.Invalid("最多 32 個維度值")
+	}
+	for _, ref := range q.spec.DimensionValues {
+		if !strings.Contains(ref, ":") {
+			if _, numeric := parsePositive(ref); !numeric {
+				ref = q.model.Fact.Domain + ":" + ref
+			}
+		}
+		value, err := q.ref(ref, "dim_value")
+		if err != nil {
+			return connectors.MetricSQL{}, err
+		}
+		t, err := q.asset(value)
+		if err != nil {
+			return connectors.MetricSQL{}, err
+		}
+		if t.Visibility == "internal" {
+			return connectors.MetricSQL{}, domain.Invalid("維度值未公開")
+		}
+		if !slices.Contains(q.selectedValues, value) {
+			q.selectedValues = append(q.selectedValues, value)
+		}
+	}
+	ctx := metricContext{window: w}
+	q.directRules = map[int64]bool{}
+	if len(q.spec.Qualifiers) > 32 {
+		return connectors.MetricSQL{}, domain.Invalid("最多 32 個限定條件")
+	}
+	for _, ref := range q.spec.Qualifiers {
+		if !strings.Contains(ref, ":") {
+			if _, numeric := parsePositive(ref); !numeric {
+				ref = q.model.Fact.Domain + ":" + ref
+			}
+		}
+		rid, err := q.ref(ref, "rule")
+		if err != nil {
+			return connectors.MetricSQL{}, err
+		}
+		t, err := q.asset(rid)
+		if err != nil {
+			return connectors.MetricSQL{}, err
+		}
+		rule, ok := t.Spec.(*RuleSpecOut)
+		if !ok || rule.Kind != "filter" || rule.Mode != "compile_to_filter" || rule.Entity == nil || t.Visibility == "internal" {
+			return connectors.MetricSQL{}, domain.Invalid("%s 不是可用的限定條件", ref)
+		}
+		if _, err = q.path(q.model.Fact.ID, rule.Entity.ID, nil, false); err != nil {
+			return connectors.MetricSQL{}, err
+		}
+		q.directRules[rid] = true
+		if !slices.Contains(ctx.rules, rid) {
+			ctx.rules = append(ctx.rules, rid)
+		}
+	}
+	x, err := q.metric(id, ctx, 0)
 	if err != nil {
 		return connectors.MetricSQL{}, err
 	}

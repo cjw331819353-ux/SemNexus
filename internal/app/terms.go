@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -32,8 +33,13 @@ type TermOut struct {
 	Extra      map[string]any `json:"extra"`
 	Spec       any            `json:"spec,omitempty"`     // 結構化定義（元模型）；只在單個術語的接口中返回，未建模時省略
 	Revision   *RevisionBrief `json:"revision,omitempty"` // 已發布術語的待審修訂摘要；沒有時省略
-	domainID   int64
-	subjectID  *int64
+	// Origin 為 manual（手建）或 generated（簡化建模推導）；GeneratedBy 指向生成它的主項術語。
+	// 兩者只讀，不進入版本快照，避免同一口徑因建立方式不同而產生版本差異。
+	Origin      string `json:"origin,omitempty"`
+	GeneratedBy *int64 `json:"generated_by,omitempty"`
+	ReviewBatch string `json:"review_batch,omitempty"` // 管理詳情中的待辦批次，不寫入發布快照。
+	domainID    int64
+	subjectID   *int64
 }
 
 // TermPage 術語分頁。
@@ -88,6 +94,9 @@ type TermCreate struct {
 	Extra          map[string]any `json:"extra"`
 	Aliases        []AliasIn      `json:"aliases"`
 	Spec           map[string]any `json:"spec,omitempty"` // 結構化定義（元模型），可省略
+	// Origin / GeneratedBy 只由簡化建模在服務內設定，不接受外部輸入。
+	Origin      string `json:"-"`
+	GeneratedBy *int64 `json:"-"`
 }
 
 // TermPatch 術語局部更新；Set* 表示字段出現在請求中。Subject 為空表示清除主題域。
@@ -101,25 +110,30 @@ type TermPatch struct {
 	SetSubject, SetName, SetNameEn, SetTermType, SetDefinition, SetFormula, SetOwner, SetExtra bool
 	Spec                                                                                       map[string]any // 結構化定義；SetSpec 且為 nil 表示清除
 	SetSpec                                                                                    bool
+	ManualSpecEdit                                                                             bool `json:"-"`
 }
 
 // TermQuery 術語列表過濾條件。
 type TermQuery struct {
-	Domain, Subject, TermType, Status, Code, Q string
-	Offset, Limit                              int
+	ModelingKind                                           string
+	Core, HideGenerated                                    bool
+	Domain, Subject, TermType, Status, Code, Q, Visibility string
+	Offset, Limit                                          int
 }
 
 // ---------------- 術語 ----------------
 
 const termSelect = `SELECT t.id, d.code, s.path, t.code, t.name, t.name_en, t.term_type, t.definition,
-	t.formula, t.owner, t.status, t.version, t.replaced_by, t.extra, t.domain_id, t.subject_id,t.steward,t.tags,t.scope,to_char(t.valid_from,'YYYY-MM-DD'),to_char(t.valid_to,'YYYY-MM-DD'),t.external_iri
+	t.formula, t.owner, t.status, t.version, t.replaced_by, t.extra, t.domain_id, t.subject_id,t.steward,t.tags,t.scope,to_char(t.valid_from,'YYYY-MM-DD'),to_char(t.valid_to,'YYYY-MM-DD'),t.external_iri,
+	t.visibility,t.origin,t.generated_by
 	FROM term t JOIN business_domain d ON d.id = t.domain_id LEFT JOIN subject_area s ON s.id = t.subject_id`
 
 // scanTerm 讀取一行術語。
 func scanTerm(row pgx.Row) (*TermOut, error) {
 	t := &TermOut{}
 	err := row.Scan(&t.ID, &t.Domain, &t.Subject, &t.Code, &t.Name, &t.NameEn, &t.TermType, &t.Definition,
-		&t.Formula, &t.Owner, &t.Status, &t.Version, &t.ReplacedBy, &t.Extra, &t.domainID, &t.subjectID, &t.Steward, &t.Tags, &t.Scope, &t.ValidFrom, &t.ValidTo, &t.ExternalIRI)
+		&t.Formula, &t.Owner, &t.Status, &t.Version, &t.ReplacedBy, &t.Extra, &t.domainID, &t.subjectID, &t.Steward, &t.Tags, &t.Scope, &t.ValidFrom, &t.ValidTo, &t.ExternalIRI,
+		&t.Visibility, &t.Origin, &t.GeneratedBy)
 	if t.Extra == nil {
 		t.Extra = map[string]any{}
 	}
@@ -152,6 +166,18 @@ func (s *Service) ListTerms(ctx context.Context, tx pgx.Tx, q TermQuery) (*TermP
 		args = append(args, v)
 		where = append(where, fmt.Sprintf(cond, len(args)))
 	}
+	if q.Core {
+		where = append(where, `(t.term_type IN ('entity','metric','dimension','dim_value') OR (t.term_type='rule' AND EXISTS(SELECT FROM rule_def r WHERE r.term_id=t.id AND r.rule_kind='filter')) OR (t.term_type='attribute' AND EXISTS(SELECT FROM attribute_def a WHERE a.term_id=t.id AND a.kind IN ('dimension','time'))))`)
+	}
+	if q.ModelingKind == "dimension" {
+		where = append(where, `EXISTS(SELECT FROM attribute_def a WHERE a.term_id=t.id AND a.kind IN ('dimension','time'))`)
+	}
+	if q.ModelingKind == "qualifier" {
+		where = append(where, `EXISTS(SELECT FROM rule_def r WHERE r.term_id=t.id AND r.rule_kind='filter' AND r.execution_mode='compile_to_filter')`)
+	}
+	if q.HideGenerated {
+		where = append(where, "t.origin<>'generated'")
+	}
 	if q.Domain != "" {
 		d, err := s.GetDomain(ctx, tx, q.Domain)
 		if err != nil {
@@ -171,6 +197,9 @@ func (s *Service) ListTerms(ctx context.Context, tx pgx.Tx, q TermQuery) (*TermP
 	}
 	if q.Status != "" {
 		add("t.status = $%d", q.Status)
+	}
+	if q.Visibility != "" {
+		add("t.visibility = $%d", q.Visibility)
 	}
 	if q.Code != "" {
 		add("t.code = $%d", q.Code)
@@ -200,6 +229,25 @@ func (s *Service) ListTerms(ctx context.Context, tx pgx.Tx, q TermQuery) (*TermP
 	return page, nil
 }
 
+// DefaultVisibility 決定未明確指定時的可見性。鍵、度量、描述類屬性在沒有別名時是計算管線（internal）；
+// 種類為 dimension / time 的屬性是使用者的分組角度，與其餘術語類型一樣為 public。
+// 規則與遷移 0016 對既有數據及舊快照的推導一致。
+func DefaultVisibility(termType, attrKind string, hasAliases bool) string {
+	if termType == "attribute" && !hasAliases && !publicAttrKind(attrKind) {
+		return "internal"
+	}
+	return "public"
+}
+
+// publicAttrKind 判斷屬性種類是否屬於使用者會直接用來分組或篩選的角度。
+func publicAttrKind(kind string) bool { return kind == "dimension" || kind == "time" }
+
+// specKind 讀取請求 spec 中的屬性種類；沒有或不是字串時返回空字串。
+func specKind(spec map[string]any) string {
+	k, _ := spec["kind"].(string)
+	return k
+}
+
 // CreateTerm 新建草稿術語並添加初始別名。
 func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, in TermCreate) (*TermOut, error) {
 	d, err := s.GetDomain(ctx, tx, in.Domain)
@@ -222,6 +270,12 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 		}
 		subjectID = &sub.ID
 	}
+	if in.Visibility == "" {
+		in.Visibility = DefaultVisibility(in.TermType, specKind(in.Spec), len(in.Aliases) > 0)
+	}
+	if in.Origin == "" {
+		in.Origin = "manual"
+	}
 	if err := in.Governance.validate(); err != nil {
 		return nil, err
 	}
@@ -231,10 +285,11 @@ func (s *Service) CreateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	var id int64
 	if err := tx.QueryRow(ctx,
 		`INSERT INTO term (domain_id, subject_id, code, name, name_en, term_type, definition, formula, owner,
-		                   extra, status, created_by, updated_by,steward,tags,scope,valid_from,valid_to,external_iri)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11, $11,$12,$13,$14,$15::text::date,$16::text::date,$17) RETURNING id`,
+		                   extra, status, created_by, updated_by,steward,tags,scope,valid_from,valid_to,external_iri,visibility,origin,generated_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11, $11,$12,$13,$14,$15::text::date,$16::text::date,$17,$18,$19,$20) RETURNING id`,
 		d.ID, subjectID, in.Code, in.Name, in.NameEn, in.TermType, in.Definition, in.Formula, in.Owner,
-		in.Extra, actor.Name, in.Steward, in.Tags, in.Scope, in.ValidFrom, in.ValidTo, in.ExternalIRI).Scan(&id); err != nil {
+		in.Extra, actor.Name, in.Steward, in.Tags, in.Scope, in.ValidFrom, in.ValidTo, in.ExternalIRI,
+		in.Visibility, in.Origin, in.GeneratedBy).Scan(&id); err != nil {
 		return nil, err
 	}
 	t, err := s.GetTerm(ctx, tx, id)
@@ -273,6 +328,62 @@ func (s *Service) UpdateTerm(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	return out, err
 }
 
+// TermDetail 附加術語現在所屬的待審批次，提供詳情頁入口。版本與消費接口繼續讀取各自的快照。
+func (s *Service) TermDetail(ctx context.Context, tx pgx.Tx, id int64) (*TermOut, error) {
+	t, err := s.TermWithSpec(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.QueryRow(ctx, `SELECT g.code FROM change_set g JOIN change_set_item i ON i.change_set_id=g.id
+		WHERE i.term_id=$1 AND i.pending`, id).Scan(&t.ReviewBatch)
+	if store.IsNoRows(err) {
+		return t, nil
+	}
+	return t, err
+}
+
+// EditTerm 將人工修訂的生成項加入主項的批次。若批次只審過主項便先撤銷原摘要，再原子加入新成員。
+// 首次修訂沿用作者在同域的開放批次，直接編輯及簡化建模以相同順序鎖定業務域。
+func (s *Service) EditTerm(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch, note *string) (*TermOut, error) {
+	t, err := s.GetTerm(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	p.ManualSpecEdit = p.SetSpec
+	if t.Visibility != "internal" || t.GeneratedBy == nil {
+		return s.UpdateTerm(ctx, tx, actor, id, p, note)
+	}
+	if _, err = tx.Exec(ctx, "SELECT id FROM business_domain WHERE id=$1 FOR UPDATE", t.domainID); err != nil {
+		return nil, err
+	}
+	var member int64
+	var batch ChangeSet
+	err = tx.QueryRow(ctx, `SELECT i.term_id,g.id,g.code,g.state,g.manifest_hash
+		FROM change_set_item i JOIN change_set g ON g.id=i.change_set_id
+		WHERE i.pending AND i.term_id IN ($1,$2) ORDER BY (i.term_id=$1) DESC LIMIT 1 FOR UPDATE OF g`,
+		id, *t.GeneratedBy).Scan(&member, &batch.ID, &batch.Code, &batch.State, &batch.Hash)
+	switch {
+	case store.IsNoRows(err):
+		batch.Code, err = modelingChangeCode(ctx, tx, actor.Name, t.domainID)
+	case err == nil && member != id && batch.State == "in_review":
+		err = reopenChange(ctx, tx, actor.Name, &batch)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.UpdateTerm(ctx, tx, actor, id, p, note)
+	if err != nil {
+		return nil, err
+	}
+	if member != id {
+		if _, err = s.PutChange(ctx, tx, actor, batch.Code, "修訂 "+t.Name, []ChangeItem{{Term: id}}); err != nil {
+			return nil, err
+		}
+	}
+	out.ReviewBatch = batch.Code
+	return out, nil
+}
+
 // updateTermContent 在術語鎖內套用草稿或建立待審修訂，沿用版本與搜尋索引流程。
 func (s *Service) updateTermContent(ctx context.Context, tx pgx.Tx, actor domain.Principal, id int64, p TermPatch, note *string) (*TermOut, error) {
 	t, err := lockTerm(ctx, tx, id)
@@ -281,6 +392,38 @@ func (s *Service) updateTermContent(ctx context.Context, tx pgx.Tx, actor domain
 	}
 	if t.Status == "deprecated" {
 		return nil, domain.Conflict("已廢棄術語不能修改")
+	}
+	if p.ManualSpecEdit {
+		key := ""
+		if t.TermType == "model" && t.Origin == "generated" {
+			key = "modeling_custom"
+		}
+		if _, explicit := p.Spec["dimensions"]; explicit && t.TermType == "metric" {
+			var managed bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM term WHERE generated_by=$1 AND term_type='model' AND origin='generated')", id).Scan(&managed); err != nil {
+				return nil, err
+			}
+			if managed {
+				key = "modeling_fixed_dimensions"
+			}
+		}
+		if key != "" {
+			if !p.SetExtra {
+				p.Extra = t.Extra
+				rev, err := loadRevision(ctx, tx, t.ID)
+				if err != nil {
+					return nil, err
+				}
+				if rev != nil && rev.Patch.SetExtra {
+					p.Extra = rev.Patch.Extra
+				}
+			}
+			if p.Extra == nil {
+				p.Extra = map[string]any{}
+			}
+			p.Extra[key] = true
+			p.SetExtra = true
+		}
 	}
 	if t.Status == "published" {
 		return s.reviseTerm(ctx, tx, actor, t, p, note)
@@ -327,14 +470,23 @@ func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Princi
 			return err
 		}
 		t.TermType = *p.TermType
+		// 屬性升為維度等使用者詞彙時，未明確指定可見性就改為 public，否則維度會從檢索中消失。
+		if t.TermType != "attribute" && t.Visibility == "internal" && !slices.Contains(p.GovernanceKeys, "visibility") {
+			t.Visibility = "public"
+		}
 		if t.TermType == "dimension" && !p.SetSpec {
-			// attribute → dimension 時沿用原定義，但 dimension 只能是 kind=dimension 的屬性
+			// attribute → dimension 時沿用原定義，但 維度可沿用 dimension 或 time 種類
 			if a, err := loadAttrDef(ctx, tx, t.ID); err != nil {
 				return err
-			} else if a != nil && a.Kind != "dimension" {
+			} else if a != nil && a.Kind != "dimension" && a.Kind != "time" {
 				return domain.Invalid("term_type: 屬性種類是 %s，不能改為 dimension（請同時提交 spec 或改用 attribute）", a.Kind)
 			}
 		}
+	}
+	// 屬性改為 dimension / time 種類時自動升為 public；只升不降，避免使用者已公開的詞被悄悄隱藏。
+	if p.SetSpec && t.TermType == "attribute" && t.Visibility == "internal" && publicAttrKind(specKind(p.Spec)) &&
+		!slices.Contains(p.GovernanceKeys, "visibility") {
+		t.Visibility = "public"
 	}
 	if p.SetDefinition {
 		t.Definition = p.Definition
@@ -350,9 +502,9 @@ func (s *Service) applyPatch(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE term SET subject_id = $2, name = $3, name_en = $4, term_type = $5, definition = $6, formula = $7,
-		        owner = $8, extra = $9, updated_by = $10, updated_at = now(),steward=$11,tags=$12,scope=$13,valid_from=$14::text::date,valid_to=$15::text::date,external_iri=$16 WHERE id = $1`,
+		        owner = $8, extra = $9, updated_by = $10, updated_at = now(),steward=$11,tags=$12,scope=$13,valid_from=$14::text::date,valid_to=$15::text::date,external_iri=$16,visibility=$17 WHERE id = $1`,
 		t.ID, t.subjectID, t.Name, t.NameEn, t.TermType, t.Definition, t.Formula, t.Owner, t.Extra,
-		actor.Name, t.Steward, t.Tags, t.Scope, t.ValidFrom, t.ValidTo, t.ExternalIRI); err != nil {
+		actor.Name, t.Steward, t.Tags, t.Scope, t.ValidFrom, t.ValidTo, t.ExternalIRI, t.Visibility); err != nil {
 		return err
 	}
 	if p.Relations != nil {
@@ -388,7 +540,7 @@ func (s *Service) Transition(ctx context.Context, tx pgx.Tx, actor domain.Princi
 	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM change_set_item WHERE term_id=$1 AND pending)", id).Scan(&pending); err != nil {
 		return nil, err
 	}
-	if pending {
+	if pending || (t.Visibility == "internal" && t.GeneratedBy != nil && (action == "submit" || action == "approve")) {
 		return nil, domain.Conflict("術語已在變更集中，請整批審查")
 	}
 	if t.Status == "published" && rev != nil && action != "deprecate" {

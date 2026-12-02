@@ -288,7 +288,29 @@ func (m *modelReader) summary(t *TermOut) (any, error) {
 		return v, nil
 	case *MetricSpecOut:
 		dims, err := m.dimensions(t.ID, v)
-		return map[string]any{"kind": v.Kind, "dimensions": dims, "aggregation": v.Aggregation, "additivity": v.Additivity, "unit": v.Unit, "default_time_grain": v.DefaultTimeGrain}, err
+		if err != nil {
+			return nil, err
+		}
+		summary := map[string]any{"kind": v.Kind, "dimensions": dims, "aggregation": v.Aggregation, "additivity": v.Additivity, "unit": v.Unit, "default_time_grain": v.DefaultTimeGrain}
+		if v.Measure != nil {
+			var scope searchScope
+			scope.ReleaseID = m.release
+			bound, err := scope.queryBindings(m.ctx, m.tx, []int64{v.Measure.ID}, true)
+			if err != nil {
+				return nil, err
+			}
+			var cols []string
+			for _, field := range bound[v.Measure.ID].Fields {
+				var ds, col string
+				if json.Unmarshal(field["dataset_ref"], &ds) == nil && json.Unmarshal(field["field"], &col) == nil {
+					cols = append(cols, ds+"."+col)
+				}
+			}
+			if len(cols) > 0 {
+				summary["measure_columns"] = cols
+			}
+		}
+		return summary, nil
 	case *AttributeSpecOut:
 		return v, nil
 	case *EntitySpecOut:

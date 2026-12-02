@@ -207,6 +207,14 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/rules/{ref}/explain", s.explainRule)
 			r.Get("/models/{ref}", s.semanticModel)
 
+			// 簡化建模共用預覽、推導與批次審核，三個讀取端點提供元資料或抽樣。
+			for _, group := range []string{"entities", "metrics", "dimensions", "dimension-values", "qualifiers", "relation-suggestions:accept"} {
+				r.Post("/modeling/"+group, s.writeModeling(group))
+			}
+			r.Get("/modeling/datasets/{ref}/samples", s.columnSamples)
+			r.Get("/modeling/datasets/{ref}/inference", s.datasetInference)
+			r.Get("/modeling/entities/{ref}/relation-suggestions", s.relationSuggestions)
+
 			// 版本與發布（M5.2）：待審修訂、版本快照、依賴追溯、語義模型發布
 			r.Get("/terms/{ref}/revision", s.getRevision)
 			r.Delete("/terms/{ref}/revision", s.discardRevision)

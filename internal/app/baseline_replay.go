@@ -48,6 +48,6 @@ func (s *Service) VerifyBaseline(ctx context.Context, tx pgx.Tx, p domain.Princi
 		}
 		release = scope.Release
 	}
-	in := domain.QuerySpec{Model: model, Metric: fmt.Sprint(term), Release: release, TimeRange: scope.TimeRange, Dimensions: scope.Dimensions, Filters: scope.Filters, Parameters: scope.Parameters}
+	in := domain.QuerySpec{Model: model, Metric: fmt.Sprint(term), Release: release, TimeRange: scope.TimeRange, Dimensions: scope.Dimensions, Filters: scope.Filters, Qualifiers: scope.Qualifiers, DimensionValues: scope.DimensionValues, Parameters: scope.Parameters}
 	return s.executeMetric(ctx, tx, p, in, &baselineReplay{id, version, scope.Group})
 }

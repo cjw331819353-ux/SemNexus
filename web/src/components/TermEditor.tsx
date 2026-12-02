@@ -19,6 +19,7 @@ type EditorValues = Pick<
   | "code"
   | "domain"
   | "term_type"
+  | "visibility"
   | "steward"
   | "external_iri"
   | "tags"
@@ -85,6 +86,7 @@ export default function TermEditor({
         ] as const) {
           if ((term[k] ?? "") !== (v[k] ?? "")) patch[k] = v[k] || null;
         }
+        if (v.visibility && v.visibility !== term.visibility) patch.visibility=v.visibility;
         if (JSON.stringify(v.tags ?? []) !== JSON.stringify(term.tags ?? [])) patch.tags = v.tags ?? [];
         if (JSON.stringify(scope) !== JSON.stringify(term.scope ?? null)) patch.scope = scope;
         if (JSON.stringify(spec) !== JSON.stringify(initial)) patch.spec = spec;
@@ -181,6 +183,8 @@ export default function TermEditor({
         />
         <details className="form-options">
           <summary>其他名稱、口徑與治理資料</summary>
+          <Form.Item label="可見性" name="visibility"><Select allowClear={!term} placeholder="依屬性種類推導"
+            options={[{value:"public",label:"公開詞彙"},{value:"internal",label:"內部計算"}]}/></Form.Item>
           <div className="model-fields">
             {!term && (
               <Form.Item

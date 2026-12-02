@@ -11,10 +11,11 @@ import (
 
 // ChangeItem 保存操作種類與提交當下的內容摘要。
 type ChangeItem struct {
-	Term int64   `json:"term_id"`
-	Kind string  `json:"change_kind"`
-	Hash *string `json:"expected_hash"`
-	Name string  `json:"name,omitempty"`
+	Parent *int64  `json:"parent_term_id,omitempty"`
+	Term   int64   `json:"term_id"`
+	Kind   string  `json:"change_kind"`
+	Hash   *string `json:"expected_hash"`
+	Name   string  `json:"name,omitempty"`
 }
 
 // ChangeSet 是以單次交易核准的有序工作項目。
@@ -80,7 +81,7 @@ func loadChange(ctx context.Context, tx pgx.Tx, code string) (*ChangeSet, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT i.term_id,i.change_kind,i.expected_hash,t.name FROM change_set_item i
+	rows, err := tx.Query(ctx, `SELECT i.parent_term_id,i.term_id,i.change_kind,i.expected_hash,t.name FROM change_set_item i
 		JOIN term t ON t.id=i.term_id WHERE i.change_set_id=$1 ORDER BY i.term_id`, g.ID)
 	if err != nil {
 		return nil, err
@@ -104,6 +105,43 @@ func (s *Service) PutChange(ctx context.Context, tx pgx.Tx, p domain.Principal, 
 	if g.State != "open" {
 		return nil, domain.Conflict("變更集目前為 %s", g.State)
 	}
+	// A generated child and its owning term always share the review, including later
+	// edits to a released child. Stage a parent revision to freeze that review together.
+	parents := map[int64]bool{}
+	for _, item := range items {
+		var parent *int64
+		if err := tx.QueryRow(ctx, "SELECT generated_by FROM term WHERE id=$1 AND visibility='internal'", item.Term).Scan(&parent); err != nil && !store.IsNoRows(err) {
+			return nil, err
+		}
+		if parent != nil {
+			parents[*parent] = true
+		}
+	}
+	var parentIDs []int64
+	for id := range parents {
+		parentIDs = append(parentIDs, id)
+	}
+	slices.Sort(parentIDs)
+	for _, id := range parentIDs {
+		owner, err := lockTerm(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if owner.Status == "published" {
+			rev, err := loadRevision(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			if rev == nil {
+				if _, err = s.reviseTerm(ctx, tx, p, owner, TermPatch{}, nil); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if !slices.ContainsFunc(items, func(v ChangeItem) bool { return v.Term == id }) {
+			items = append(items, ChangeItem{Term: id})
+		}
+	}
 	for _, item := range items {
 		t, err := lockTerm(ctx, tx, item.Term)
 		if err != nil {
@@ -122,7 +160,11 @@ func (s *Service) PutChange(ctx context.Context, tx pgx.Tx, p domain.Principal, 
 		if !(item.Kind == "create" && t.Status == "draft" || item.Kind == "update" && t.Status == "published" && rev != nil && rev.Status == "draft" || item.Kind == "deprecate" && t.Status == "published" && rev == nil) {
 			return nil, domain.Conflict("成員 %s 的狀態不適用 %s", t.Code, item.Kind)
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO change_set_item(change_set_id,term_id,change_kind) VALUES($1,$2,$3) ON CONFLICT(change_set_id,term_id) DO UPDATE SET change_kind=EXCLUDED.change_kind", g.ID, item.Term, item.Kind)
+		var parent *int64
+		if t.Visibility == "internal" {
+			parent = t.GeneratedBy
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO change_set_item(change_set_id,term_id,change_kind,parent_term_id) VALUES($1,$2,$3,$4) ON CONFLICT(change_set_id,term_id) DO UPDATE SET change_kind=EXCLUDED.change_kind,parent_term_id=EXCLUDED.parent_term_id", g.ID, item.Term, item.Kind, parent)
 		if isUniqueViolation(err) {
 			return nil, domain.Conflict("術語已在其他變更集中")
 		}
@@ -236,6 +278,17 @@ func changeOrder(ctx context.Context, tx pgx.Tx, g *ChangeSet) ([]int64, error) 
 	return order, nil
 }
 
+// reopenChange 撤銷原批次的送審摘要與成員摘要，並保留失效當下的審核紀錄。呼叫前須鎖定批次。
+func reopenChange(ctx context.Context, tx pgx.Tx, actor string, g *ChangeSet) error {
+	if _, err := tx.Exec(ctx, "UPDATE change_set SET state='open',manifest_hash=NULL,submitted_at=NULL WHERE id=$1", g.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE change_set_item SET expected_hash=NULL WHERE change_set_id=$1", g.ID); err != nil {
+		return err
+	}
+	return writeReview(ctx, tx, "change_set", g.ID, "invalidate", nil, g.Hash, actor)
+}
+
 // ChangeAction 以保存點比較提交與現況的摘要，再整批驗證、按依賴順序套用並凍結正式版本。
 func (s *Service) ChangeAction(ctx context.Context, tx pgx.Tx, p domain.Principal, code, action string, comment *string) (*ChangeSet, error) {
 	g, err := loadChange(ctx, tx, code)
@@ -298,19 +351,18 @@ func (s *Service) ChangeAction(ctx context.Context, tx pgx.Tx, p domain.Principa
 		if err = sp.Rollback(ctx); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(ctx, "UPDATE change_set SET state='open',manifest_hash=NULL,submitted_at=NULL WHERE id=$1", g.ID); err != nil {
-			return nil, err
-		}
-		if _, err = tx.Exec(ctx, "UPDATE change_set_item SET expected_hash=NULL WHERE change_set_id=$1", g.ID); err != nil {
-			return nil, err
-		}
-		if err = writeReview(ctx, tx, "change_set", g.ID, "invalidate", nil, g.Hash, p.Name); err != nil {
+		if err = reopenChange(ctx, tx, p.Name, g); err != nil {
 			return nil, err
 		}
 		return loadChange(ctx, tx, code)
 	}
 	if action == "inspect" {
 		return g, nil
+	}
+	for _, i := range g.Items {
+		if i.Parent != nil && !slices.ContainsFunc(g.Items, func(other ChangeItem) bool { return other.Term == *i.Parent }) {
+			return nil, domain.Conflict("系統生成項目 %s 須與主項一同審查", i.Name)
+		}
 	}
 	order, err := changeOrder(ctx, sp, g)
 	if err != nil {

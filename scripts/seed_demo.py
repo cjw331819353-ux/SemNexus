@@ -4,7 +4,7 @@
 2. 註冊演示數倉（docker-compose 的 MySQL 服務 warehouse，庫 dw、crm）為 SQL 數據源 demo_dw 並同步表結構
 3. 註冊 OpenAPI 數據源 trade_api（內聯 scripts/demo/trade_api.yaml）並同步接口
 4. 先建立 demo-v1，再以同一變更集發布 demo-v2 並驗證角色、證據與回復
-5. 導入映射清單 scripts/demo/bindings.yaml（術語 → 表字段 / API 字段）
+5. 以 v3 清單同時導入業務定義與物理欄位，沿用相同的發布契約
 
     make seed
     # 或：SEMNEXUS_BASE_URL=... SEMNEXUS_API_KEY=dev-admin-key uv run python scripts/seed_demo.py
@@ -211,10 +211,8 @@ def main() -> None:
                 publish_demo_term(c, term_id)
             approve_group(c, first)
             c.request("POST", "/domains/ecommerce/releases", json={"tag": "demo-v1"})
-        model = c.import_metamodel((DEMO / "metamodel.yaml").read_text(encoding="utf-8"), change_set="demo_v2")
+        model = c.import_metamodel((DEMO / "metamodel-v3.yaml").read_text(encoding="utf-8"), change_set="demo_v2")
         print(f"model 新增 {model['created']}，更新 {model['updated']}，未变 {model['unchanged']}")
-        res = c.import_bindings((DEMO / "bindings.yaml").read_text(encoding="utf-8"))
-        print(f"bind  新增 {res['created']}，更新 {res['updated']}，未变 {res['unchanged']}")
 
         approve_group(c, model)
         if "demo-v2" not in tags:

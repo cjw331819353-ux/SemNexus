@@ -28,17 +28,12 @@ bindings:
     values: [VIP3, VIP4]
 `;
 
-const MODEL_SAMPLE = `version: 2
+const MODEL_SAMPLE = `version: 3
 domain: ecommerce
-entities:
-  - code: invoice
-    name: 發票
-    grain: 每張發票一筆
-    attributes:
-      - {code: invoice.id, name: 發票編號, kind: identifier, data_type: integer, is_key: true}
-      - {code: invoice.amount, name: 發票金額, kind: measure, data_type: decimal}
+objects:
+  - {name: 訂單, code: order, table: "demo_dw:dw.v_order_detail", key: order_id}
 metrics:
-  - {code: invoice_total, name: 發票總額, kind: atomic, measure: invoice.amount, aggregation: sum}
+  - {name: 支付總額, code: payment_total, sum: v_order_detail.pay_amt, time_attr: pay_time}
 `;
 
 type ImportRow = Omit<ManifestItem, "kind"> & { kind: string; code?: string };
@@ -46,6 +41,8 @@ type ImportResult = Omit<ManifestResult, "items"> & {
   items: ImportRow[];
   change_set?: Batch;
   detail?: string;
+  expanded?: Record<string,unknown>;
+  questions?: {field:string;prompt:string}[];
   warnings?: { path: string; message: string }[];
 };
 
@@ -57,7 +54,7 @@ const ACTION_TAG: Record<ManifestItem["action"], { color: string; text: string }
 };
 
 type Mode = "bindings" | "metamodel";
-type Batch = { code: string; summary: string; state: string; items?: { term_id: number; name: string }[] };
+type Batch = { code: string; summary: string; state: string; items?: { term_id: number; name: string; parent_term_id?: number }[] };
 const STATES: Record<string, string> = {
   open: "待送審",
   in_review: "審核中",
@@ -95,6 +92,7 @@ function manifestMode(text: string): Mode {
       "metrics",
       "entity_relations",
     ];
+    if ("domain" in doc && "version" in doc && [2,3].includes(Number(doc.version))) return "metamodel";
     if ("bindings" in doc && !modelSections.some((key) => key in doc)) return "bindings";
     if ("domain" in doc && !("bindings" in doc)) return "metamodel";
   }
@@ -193,11 +191,12 @@ function BatchReview({
             <summary>批次成員（{batch.items?.length ?? 0}）</summary>
             <div className="model-stack">
               <Space wrap>
-                {batch.items?.map((item) => (
-                  <Link key={item.term_id} to={`/terms?id=${item.term_id}`}>
-                    {item.name}
-                  </Link>
-                ))}
+                {batch.items?.filter(i=>!i.parent_term_id || !batch.items?.some(p=>p.term_id===i.parent_term_id)).map(item=>{
+                  const children=batch.items?.filter(i=>i.parent_term_id===item.term_id)??[];
+                  return <div key={item.term_id}><Link to={`/terms?id=${item.term_id}`}>{item.name}</Link>
+                    {children.length>0&&<details><summary>系統生成（{children.length}）</summary>
+                      {children.map(i=><div key={i.term_id}><Link to={`/terms?id=${i.term_id}`}>{i.name}</Link></div>)}</details>}</div>;
+                })}
               </Space>
               <small className="muted">
                 批次編碼 <code>{batch.code}</code>
@@ -407,6 +406,8 @@ export default function ImportPage({ writable, reviewer }: { writable: boolean; 
               description={issue.message}
             />
           ))}
+          {result.questions?.map(q=><Alert key={q.field} type="warning" message={q.prompt}/>)}
+          {result.expanded && <details><summary>展開的 v2 清單</summary><pre className="model-json">{yaml.dump(result.expanded)}</pre></details>}
           {!!result.items?.length && (
             <Table<ImportRow>
               size="small"

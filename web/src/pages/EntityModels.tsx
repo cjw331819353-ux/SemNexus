@@ -29,6 +29,7 @@ import {
 } from "../api/metamodel";
 import { DomainSelect } from "../components/DomainSelect";
 import { modelLabel } from "../components/ModelFields";
+import { RelationChoices } from "../components/ModelingForm";
 import { ErrorAlert, PageHeader, revealFormErrors, TermStatusTag } from "../components/common";
 
 const CARDINALITY: Record<string, string> = {
@@ -395,6 +396,7 @@ export default function EntityModels({ writable }: { writable: boolean }) {
           }
         />}
       </div>
+      {edit && data?.entity && <RelationChoices key={data.entity.id} domain={data.entity.domain} entity={data.entity.code} onChanged={model.reload}/>}
       <ErrorAlert error={model.error ?? list.error ?? releases.error ?? error} />
       {!id && !list.loading && <Empty description="尚無實體模型" />}
       {data && (

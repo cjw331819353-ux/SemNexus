@@ -17,14 +17,16 @@ import (
 
 // baselineScope identifies an exact query population and, for grouped results, one ordered group of values.
 type baselineScope struct {
-	Model      string                    `json:"model"`
-	Release    string                    `json:"release"`
-	Period     string                    `json:"period"`
-	TimeRange  *domain.QueryRange        `json:"time_range"`
-	Filters    []domain.QueryFilter      `json:"filters"`
-	Parameters map[string]map[string]any `json:"parameters"`
-	Dimensions []domain.QueryDimension   `json:"dimensions"`
-	Group      []any                     `json:"group"`
+	DimensionValues []string                  `json:"dimension_values"`
+	Qualifiers      []string                  `json:"qualifiers"`
+	Model           string                    `json:"model"`
+	Release         string                    `json:"release"`
+	Period          string                    `json:"period"`
+	TimeRange       *domain.QueryRange        `json:"time_range"`
+	Filters         []domain.QueryFilter      `json:"filters"`
+	Parameters      map[string]map[string]any `json:"parameters"`
+	Dimensions      []domain.QueryDimension   `json:"dimensions"`
+	Group           []any                     `json:"group"`
 }
 
 // equalJSON compares public JSON values independent of map iteration order.
@@ -82,6 +84,21 @@ func (b *baselineScope) applicable(raw json.RawMessage, compiler *queryCompiler,
 	q := compiler.spec
 	domainCode, _, _ := strings.Cut(q.Model, ":")
 	if b.Model != "" && b.Model != q.Model || b.Release != "" && b.Release != q.Release {
+		return false
+	}
+	qualified := func(refs []string) []string {
+		result := slices.Clone(refs)
+		for i, ref := range result {
+			if !strings.Contains(ref, ":") {
+				if _, numeric := parsePositive(ref); !numeric {
+					result[i] = domainCode + ":" + ref
+				}
+			}
+		}
+		slices.Sort(result)
+		return slices.Compact(result)
+	}
+	if !slices.Equal(qualified(b.Qualifiers), qualified(q.Qualifiers)) || !slices.Equal(qualified(b.DimensionValues), qualified(q.DimensionValues)) {
 		return false
 	}
 	for i := range b.Filters {

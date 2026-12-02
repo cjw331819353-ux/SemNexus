@@ -338,6 +338,8 @@ func (s *Service) snapshot(ctx context.Context, tx pgx.Tx, id int64) (map[string
 		return nil, err
 	}
 	t.Revision = nil
+	// 建立方式不屬於口徑，不寫入快照，避免手建與推導的同一對象產生版本差異。
+	t.Origin, t.GeneratedBy = "", nil
 	aliases, err := s.ListAliases(ctx, tx, id)
 	if err != nil {
 		return nil, err

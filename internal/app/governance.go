@@ -1,8 +1,10 @@
 package app
 
 import (
-	"github.com/cjw331819353-ux/SemNexus/internal/domain"
+	"slices"
 	"time"
+
+	"github.com/cjw331819353-ux/SemNexus/internal/domain"
 )
 
 // Governance 保存共用的治理資料。日期採 ISO 日曆日，快照與清單可直接往返。
@@ -13,6 +15,8 @@ type Governance struct {
 	ValidFrom   *string        `json:"valid_from"`
 	ValidTo     *string        `json:"valid_to"`
 	ExternalIRI *string        `json:"external_iri"`
+	// Visibility 區分使用者詞彙（public）與計算管線（internal）；internal 不進入檢索與詞典。
+	Visibility string `json:"visibility"`
 }
 
 // apply 只覆蓋請求裡出現的欄位，保留未編輯值並允許明確清空。
@@ -31,6 +35,8 @@ func (g *Governance) apply(v Governance, keys []string) {
 			g.ValidTo = v.ValidTo
 		case "external_iri":
 			g.ExternalIRI = v.ExternalIRI
+		case "visibility":
+			g.Visibility = v.Visibility
 		}
 	}
 }
@@ -39,6 +45,9 @@ func (g *Governance) apply(v Governance, keys []string) {
 func (g *Governance) validate() error {
 	if g.Tags == nil {
 		g.Tags = []string{}
+	}
+	if g.Visibility != "" && !slices.Contains(domain.Visibilities, g.Visibility) {
+		return domain.Invalid("visibility 必須是 public 或 internal")
 	}
 	for _, date := range []*string{g.ValidFrom, g.ValidTo} {
 		if date != nil {

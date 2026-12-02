@@ -143,7 +143,7 @@ type document struct {
 	Content    string
 }
 
-// rebuild 在事務中替換單一術語的全部文件；未發布或已刪除的術語只移除舊索引。
+// rebuild 在事務中替換單一術語的全部文件；未發布、已刪除或 internal（計算管線）的術語只移除舊索引。
 func (w Worker) rebuild(ctx context.Context, tx pgx.Tx, id, version int64) error {
 	if _, err := tx.Exec(ctx, "DELETE FROM search_doc WHERE term_id=$1", id); err != nil {
 		return err
@@ -153,7 +153,7 @@ func (w Worker) rebuild(ctx context.Context, tx pgx.Tx, id, version int64) error
 	var path *string
 	err := tx.QueryRow(ctx, `SELECT t.name,coalesce(t.name_en,''),t.term_type,coalesce(t.definition,''),coalesce(t.formula,''),
 		t.domain_id,s.path,coalesce(s.name,'') FROM term t LEFT JOIN subject_area s ON s.id=t.subject_id
-		WHERE t.id=$1 AND t.status='published'`, id).Scan(&name, &nameEn, &kind, &definition, &formula, &did, &path, &subjectName)
+		WHERE t.id=$1 AND t.status='published' AND t.visibility='public'`, id).Scan(&name, &nameEn, &kind, &definition, &formula, &did, &path, &subjectName)
 	if store.IsNoRows(err) {
 		return nil
 	}

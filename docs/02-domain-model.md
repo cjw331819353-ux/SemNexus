@@ -1,6 +1,6 @@
 # 02 · 領域模型
 
-術語共用治理負責人 `steward`、標籤 `tags`、適用與排除範圍 `scope`、業務生效日 `valid_from`／`valid_to` 及外部 `external_iri`。`concept_def` 保存概念類別、納入與排除條件、正反例和定義來源。別名可登記語言和多義澄清問題。
+術語共用治理負責人 `steward`、標籤 `tags`、適用與排除範圍 `scope`、業務生效日 `valid_from`／`valid_to` 及外部 `external_iri`。可見性 `visibility` 區分使用者詞彙（`public`，進入檢索與詞典）與計算管線（`internal`，只在模型、快照與口徑解釋中出現）；`origin`（`manual`／`generated`）與 `generated_by` 記錄由建模接口生成的術語及其主項，見 [14 · 簡化建模](14-simplified-modeling.md)。`concept_def` 保存概念類別、納入與排除條件、正反例和定義來源。別名可登記語言和多義澄清問題。
 
 `entity_def` 記錄時間角色，`entity_key` 保存備用組合鍵。`attribute_def` 保存敏感等級、允許的操作、值域與衍生公式。衍生引用以 `term_dependency.kind=derived_from` 參與血緣與循環檢查。
 
@@ -243,3 +243,11 @@ stateDiagram-v2
 3. **檢索過濾支持子樹**：`subject=ecommerce.trade` 會匹配其下所有子主題（`subject_path <@ 'ecommerce.trade'`）。
 4. **跨域共享術語**：通用術語（如「同比」「環比」）放在名為 `common` 的公共業務域，所有域檢索時默認並入、權重略低。
 5. **權限**：按業務域授權（讀 / 寫 / 審核），與企業 IAM 對接；MCP 調用透傳身份，只能看到有權限的域。
+
+## 6. 簡化建模的依賴與審核
+
+業務對象選定主表後，以實體的鍵、事件時間或快照時間連到同步欄位。指標和維度沿用已有的欄位綁定。缺少的度量、關聯鍵或時間屬性會帶有 `origin=generated` 與 `generated_by`。帶歧義的時間或關係路徑需在預覽中選定。
+
+每個簡化指標以內部分析模型記錄可達維度、角色與允許操作。分類維度可依角色分組，長文字維度只開放其可用操作。維度值由 `value_of` 和該欄位的 `eq` 或 `in` 映射共同識別。同一原值可在不同維度各有其業務含義。限定條件保存為 `rule_def`，其參數有型別和預設值。
+
+`change_set_item.parent_term_id` 將生成的內部項目掛到主項。審批會凍結該批次的內容和依賴。已發布對象新增的關係與證據在其修訂通過後生效。使用者手動指定的指標維度或分析模型由進階表單維護。

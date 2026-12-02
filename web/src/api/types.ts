@@ -41,6 +41,10 @@ export interface Domain {
 }
 
 export interface Term {
+  visibility?: "public" | "internal";
+  origin?: "manual" | "generated";
+  generated_by?: number;
+  review_batch?: string;
   id: number;
   domain: string;
   subject: string | null;

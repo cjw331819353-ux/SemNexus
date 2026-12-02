@@ -51,3 +51,4 @@ SemNexus 是一個**企業語義中台**：把散落在業務人員口中的「�
 - [10-web-console.md](10-web-console.md) — 管理端：頁面、設計規範、運行方式
 - [11-semantic-metamodel.md](11-semantic-metamodel.md) — 統一語義元模型層（M5 設計稿）：實體、屬性、指標、規則、關係、版本與發布
 - [13-analysis-execution.md](13-analysis-execution.md) — 指標 SQL、基準比對與 MCP 查詢
+- [14-simplified-modeling.md](14-simplified-modeling.md) — 五類建模表單、推導、v3 清單與批次審核

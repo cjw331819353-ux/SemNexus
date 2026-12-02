@@ -6,6 +6,7 @@ import {
   Divider,
   Checkbox,
   Drawer,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -22,6 +23,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { refCode, type RevisionDetail, type Validation } from "../api/metamodel";
 import type { Role } from "../api/account";
+import { ModelingForm, modelingTypes, type ModelingGroup, RelationChoices } from "../components/ModelingForm";
 import TermEditor from "../components/TermEditor";
 import { Changes, Impact, TermVersions } from "../components/TermVersions";
 import { modelLabel } from "../components/ModelFields";
@@ -157,16 +159,17 @@ function TermDrawer({
                 message={`v${t.revision.base_version} 的${t.revision.status === "draft" ? "草稿修訂" : "待審修訂"}`}
               />
             )}
-            {canReview && state === "in_review" && <Input aria-label="術語審核意見" placeholder="審核意見（選填）" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} />}
+            {canReview && !t.review_batch && state === "in_review" && <Input aria-label="術語審核意見" placeholder="審核意見（選填）" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} />}
             <Space wrap>
               {canWrite && t.status !== "deprecated" && state !== "in_review" && (
                 <Button disabled={!!t.revision && !rev.data} onClick={() => setEditing(true)}>
-                  編輯術語
+                  修改完整表單
                 </Button>
               )}
-              {state &&
+              {canWrite && t.review_batch && <Link to={"/import?batch=" + encodeURIComponent(t.review_batch)}>查看所屬審核批次</Link>}
+              {state && !t.review_batch &&
                 ACTIONS[state]
-                  .filter((a) => (a.action === "submit" ? canWrite : canReview))
+                  .filter((a) => !(t.generated_by && t.visibility === "internal") && (a.action === "submit" ? canWrite : canReview))
                   .map((a) =>
                     a.action === "deprecate" ? (
                       <Popconfirm
@@ -194,7 +197,7 @@ function TermDrawer({
             items={[
               {
                 key: "term",
-                label: "術語資料",
+                label: "基本",
                 children: (
                   <Space direction="vertical" size={16} style={{ width: "100%" }}>
                     <dl className="kv" style={{ margin: 0 }}>
@@ -217,6 +220,13 @@ function TermDrawer({
                       <dt>口徑</dt>
                       <dd>{t.formula ? <Typography.Text code>{t.formula}</Typography.Text> : "—"}</dd>
                     </dl>
+                    {canWrite && t.term_type === "entity" && <RelationChoices domain={t.domain} entity={t.code} onChanged={refresh}/>}
+                    {canWrite && (t.term_type === "dimension" || (t.term_type === "attribute" && ["time","dimension"].includes(String(t.spec?.kind)))) && <Link to={"/terms?new=dimension-values&domain="+t.domain+"&dimension="+t.code}>從欄位取值</Link>}
+                    <details className="form-options"><summary>進階治理資料</summary><dl className="kv">
+                      <dt>可見性</dt><dd>{t.visibility==="internal"?"內部":"公開"}</dd><dt>負責人</dt><dd>{t.owner??"—"}</dd>
+                      <dt>管理人</dt><dd>{t.steward??"—"}</dd><dt>範圍</dt><dd>{t.scope?JSON.stringify(t.scope):"—"}</dd>
+                      <dt>生效期間</dt><dd>{t.valid_from??"—"} 至 {t.valid_to??"—"}</dd><dt>敏感等級</dt><dd>{t.spec?.sensitivity??"—"}</dd>
+                    </dl></details>
                     <Divider orientation="left" plain style={{ margin: 0 }}>
                       別名 / 黑話
                     </Divider>
@@ -318,7 +328,7 @@ function TermDrawer({
               },
               {
                 key: "model",
-                label: "模型與影響",
+                label: "口徑",
                 children: (
                   <div className="model-stack">
                     <div className="toolbar">
@@ -419,6 +429,10 @@ export default function TermsPage({ role }: { role: Role }) {
   const setOpenId = (id?: number) => setParams(id ? { id: String(id) } : {});
   const creating = params.has("new");
   const pageSize = 15;
+  const [showGenerated, setShowGenerated] = useState(false);
+  const [lastBatch,setLastBatch]=useState("");
+  const simpleGroup=params.get("new") as ModelingGroup;
+  const simple=Object.hasOwn(modelingTypes,simpleGroup);
 
   const list = useQuery(
     () =>
@@ -426,12 +440,15 @@ export default function TermsPage({ role }: { role: Role }) {
         domain,
         subject,
         term_type: type,
+        core: !type && !showGenerated,
+        hide_generated: !showGenerated,
+        visibility: !type && !showGenerated ? "public" : undefined,
         status,
         q,
         offset: (page - 1) * pageSize,
         limit: pageSize,
       }),
-    [domain, subject, type, status, q, page],
+    [domain, subject, type, status, q, page, showGenerated],
   );
 
   return (
@@ -440,13 +457,12 @@ export default function TermsPage({ role }: { role: Role }) {
         title="術語與黑話"
         desc="標準術語、別名（黑話 / 縮寫 / 口語）及其數據綁定"
         extra={role !== "reader" &&
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setParams({ new: type ?? "metric", ...(domain ? { domain } : {}) })}
-          >
-            新建術語
-          </Button>
+          <Dropdown trigger={["click"]} menu={{items:[
+            ...Object.entries(modelingTypes).map(([key,label])=>({key,label})),
+            {key:"advanced",label:"進階",children:TYPE_OPTIONS.map(({value,label})=>({key:"full-"+value,label:value==="rule"?"數據校驗與決策表":label}))}
+          ],onClick:({key})=>setParams({new:key,...(domain?{domain}:{})})}}>
+            <Button type="primary" icon={<PlusOutlined/>}>新建術語</Button>
+          </Dropdown>
         }
       />
       <div className="panel toolbar">
@@ -490,6 +506,7 @@ export default function TermsPage({ role }: { role: Role }) {
           }}
           style={{ width: 130 }}
         />
+        <Checkbox checked={showGenerated} onChange={e=>{setShowGenerated(e.target.checked);setPage(1);}}>顯示系統生成</Checkbox>
         <Input.Search
           className="grow"
           placeholder="按名稱搜索"
@@ -501,6 +518,7 @@ export default function TermsPage({ role }: { role: Role }) {
         />
         {list.error && <Button onClick={list.reload}>重試</Button>}
       </div>
+      {lastBatch && <Alert type="success" showIcon message={<Link to={"/import?batch="+lastBatch}>已加入審核批次 · 查看批次</Link>}/>}
       <ErrorAlert error={list.error} />
       <Table<Term>
         scroll={{ x: 700 }}
@@ -544,11 +562,13 @@ export default function TermsPage({ role }: { role: Role }) {
       {openId && (
         <TermDrawer key={openId} role={role} termId={openId} onClose={() => setOpenId()} onChanged={list.reload} />
       )}
-      {creating && role !== "reader" && (
+      {creating && simple && role !== "reader" && <ModelingForm key={simpleGroup+(params.get("dataset")??"")} group={simpleGroup} domain={params.get("domain")??domain} dataset={params.get("dataset")??undefined} dimension={params.get("dimension")??undefined} onClose={()=>setParams({})}
+        onSaved={batch=>{setLastBatch(batch);setParams({});list.reload();}}/>}
+      {creating && !simple && role !== "reader" && (
         <TermEditor
           defaults={{
             domain: params.get("domain") ?? domain,
-            type: TYPE_OPTIONS.find((t) => t.value === params.get("new"))?.value as TermType | undefined,
+            type: TYPE_OPTIONS.find((t) => t.value === params.get("new")?.replace(/^full-/, ""))?.value as TermType | undefined,
             subject: (params.get("domain") ?? domain) === domain ? subject : undefined,
             entity: params.get("entity") ?? undefined,
           }}

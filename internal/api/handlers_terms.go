@@ -25,8 +25,11 @@ func termRef(w http.ResponseWriter, r *http.Request, wantAction bool) (int64, st
 func readGovernance(b *body) (app.Governance, []string) {
 	g := app.Governance{Steward: b.str("steward", false, true, 0, 128), Tags: b.strings("tags", false, nil), Scope: b.object("scope", true),
 		ValidFrom: b.str("valid_from", false, true, 0, 10), ValidTo: b.str("valid_to", false, true, 0, 10), ExternalIRI: b.str("external_iri", false, true, 0, 0)}
+	if v := b.enum("visibility", false, domain.Visibilities); v != nil {
+		g.Visibility = *v
+	}
 	var keys []string
-	for _, k := range []string{"steward", "tags", "scope", "valid_from", "valid_to", "external_iri"} {
+	for _, k := range []string{"steward", "tags", "scope", "valid_from", "valid_to", "external_iri", "visibility"} {
 		if b.has(k) {
 			keys = append(keys, k)
 		}
@@ -65,6 +68,22 @@ func (s *Server) listTerms(w http.ResponseWriter, r *http.Request) {
 		Code: r.URL.Query().Get("code"), Q: r.URL.Query().Get("q"),
 	}
 	var err error
+	if q.ModelingKind, err = queryEnum(r, "modeling_kind", []string{"dimension", "qualifier"}); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if q.Core, err = queryBool(r, "core"); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if q.HideGenerated, err = queryBool(r, "hide_generated"); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if q.Visibility, err = queryEnum(r, "visibility", domain.Visibilities); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	if q.TermType, err = queryEnum(r, "term_type", domain.TermTypes); err == nil {
 		if q.Status, err = queryEnum(r, "status", domain.TermStatus); err == nil {
 			if q.Offset, err = queryInt(r, "offset", 0, 0, 1<<31-1); err == nil {
@@ -127,7 +146,7 @@ func (s *Server) getTerm(w http.ResponseWriter, r *http.Request) {
 		respond(w, r, http.StatusOK, out, err)
 		return
 	}
-	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.TermWithSpec(r.Context(), t, id) })
+	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.TermDetail(r.Context(), t, id) })
 	respond(w, r, http.StatusOK, out, err)
 }
 
@@ -164,7 +183,7 @@ func (s *Server) updateTerm(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.UpdateTerm(r.Context(), t, p, id, in, note) })
+	out, err := tx(s, r, func(t pgx.Tx) (*app.TermOut, error) { return s.svc.EditTerm(r.Context(), t, p, id, in, note) })
 	respond(w, r, http.StatusOK, out, err)
 }
 

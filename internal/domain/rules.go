@@ -96,10 +96,12 @@ var (
 
 // 枚舉取值。
 var (
-	TermTypes   = []string{"metric", "dimension", "attribute", "dim_value", "entity", "rule", "time_expr", "concept", "hierarchy", "model"}
-	TermStatus  = []string{"draft", "in_review", "published", "deprecated"}
-	AliasTypes  = []string{"slang", "abbr", "colloquial", "english", "typo", "legacy", "synonym"}
-	ActiveState = []string{"active", "inactive"}
+	TermTypes  = []string{"metric", "dimension", "attribute", "dim_value", "entity", "rule", "time_expr", "concept", "hierarchy", "model"}
+	TermStatus = []string{"draft", "in_review", "published", "deprecated"}
+	// Visibilities：public 是使用者會說出口的詞彙；internal 是計算管線（鍵、關聯鍵、度量欄位等）。
+	Visibilities = []string{"public", "internal"}
+	AliasTypes   = []string{"slang", "abbr", "colloquial", "english", "typo", "legacy", "synonym"}
+	ActiveState  = []string{"active", "inactive"}
 )
 
 // 數據綁定層的枚舉（與 Python schemas 一致）。

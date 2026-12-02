@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,6 +14,10 @@ import (
 
 // ModelImport 是同域聲明式元模型。先登記所有術語，再解析定義，因此可引用清單稍後宣告的對象。
 type ModelImport struct {
+	Bindings      []ManifestBinding
+	Parents       map[string]string // Generated child code to primary term code, assigned after all identities exist.
+	Reuse         map[string]bool   // Reference-only declarations from the interactive planner.
+	Proofs        []relationProof
 	Version       int64
 	ChangeSet     string
 	TermRelations []ManifestTermRelation
@@ -72,6 +77,8 @@ type ModelImportItem struct {
 
 // ModelImportOut 回傳處置統計、錯誤位置與是否真的寫入資料庫。
 type ModelImportOut struct {
+	Expanded  map[string]any    `json:"expanded,omitempty"`
+	Questions []InferQuestion   `json:"questions,omitempty"`
 	Warnings  []Issue           `json:"warnings,omitempty"`
 	ChangeSet *ChangeSet        `json:"change_set,omitempty"`
 	Applied   bool              `json:"applied"`
@@ -232,12 +239,35 @@ func (s *Service) applyModel(ctx context.Context, tx pgx.Tx, p domain.Principal,
 		out.Items = append(out.Items, ModelImportItem{Code: it.Code, Kind: it.TermType, ID: t.ID, Action: action})
 	}
 	for i, it := range in.Terms {
+		if parent := in.Parents[it.Code]; parent != "" && out.Items[i].Action == "create" {
+			if _, err := tx.Exec(ctx, "UPDATE term SET origin='generated',generated_by=(SELECT id FROM term WHERE domain_id=$2 AND code=$3) WHERE id=$1", terms[i].ID, d.ID, parent); err != nil {
+				return err
+			}
+		}
+		if in.Reuse[it.Code] {
+			continue
+		}
+		// Preserve review ownership before merging a generated change with a published term.
+		if in.Reuse != nil && terms[i].Status == "published" {
+			var unrelated bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM term_revision r WHERE r.term_id=$1 AND NOT EXISTS(SELECT FROM change_set_item i JOIN change_set g ON g.id=i.change_set_id WHERE i.term_id=r.term_id AND i.pending AND g.code=$2))`, terms[i].ID, in.ChangeSet).Scan(&unrelated); err != nil {
+				return err
+			}
+			if unrelated {
+				return domain.Conflict("%s 已有待審修訂，請先完成該修訂或使用其變更集", it.Code)
+			}
+		}
 		changed, err := s.importPatch(ctx, tx, p, terms[i], it)
 		if err != nil {
 			return fmt.Errorf("%s: %w", it.Code, err)
 		}
 		if changed && out.Items[i].Action != "create" {
 			out.Items[i].Action = "update"
+		}
+	}
+	for _, binding := range in.Bindings {
+		if _, _, err := s.applyManifestItem(ctx, tx, binding); err != nil {
+			return fmt.Errorf("%s.%s: %w", binding.Dataset, binding.Field, err)
 		}
 	}
 	for _, rel := range in.TermRelations {
@@ -255,6 +285,13 @@ func (s *Service) applyModel(ctx context.Context, tx pgx.Tx, p domain.Principal,
 			return domain.Invalid("清單內關係重複：%s", *rel.Name)
 		}
 		seen[id] = true
+		for _, proof := range in.Proofs {
+			if proof.From == rel.From && proof.To == rel.To && proof.Name == *rel.Name && action == "create" {
+				if err := s.saveModelProof(ctx, tx, p, id, proof.Suggestion); err != nil {
+					return err
+				}
+			}
+		}
 		out.Items = append(out.Items, ModelImportItem{Code: *rel.Name, Kind: "entity_relation", ID: id, Action: action})
 	}
 	sp, err := tx.Begin(ctx)
@@ -274,9 +311,17 @@ func (s *Service) applyModel(ctx context.Context, tx pgx.Tx, p domain.Principal,
 		}
 	}
 	for i, t := range terms {
+		if in.Reuse[t.Code] {
+			continue
+		}
 		result, err := s.ValidateTerm(ctx, sp, t.ID)
 		if err != nil {
 			return err
+		}
+		if in.Reuse != nil {
+			for _, warning := range result.Warnings {
+				out.Warnings = append(out.Warnings, Issue{Path: t.Code + "." + warning.Path, Message: warning.Message})
+			}
 		}
 		var blocking []Issue
 		input := in.Terms[i]
@@ -338,6 +383,12 @@ func (s *Service) ImportModel(ctx context.Context, tx pgx.Tx, p domain.Principal
 			rev, err := loadRevision(ctx, batch, item.ID)
 			if err != nil {
 				return nil, err
+			}
+			if in.Reuse != nil && term.Status == "published" && item.Action == "unchanged" {
+				// A reused source entity may still carry a newly accepted relation revision.
+				if !slices.ContainsFunc(in.Relations, func(r EntityRelationIn) bool { return r.From == term.Code }) {
+					continue
+				}
 			}
 			if term.Status == "draft" || rev != nil {
 				members = append(members, ChangeItem{Term: item.ID, Name: term.Name})

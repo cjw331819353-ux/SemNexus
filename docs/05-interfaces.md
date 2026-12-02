@@ -31,7 +31,7 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | 主題域 | GET | `/domains/{code}/subjects?tree=true` | 返回樹 |
 | | POST | `/domains/{code}/subjects` | 新增（`parent_code` 可選） |
 | | PATCH/DELETE | `/subjects/{id}` | 改名、移動、停用 |
-| 術語 | GET/POST | `/terms` | 支持按域、主題、類型、狀態分頁過濾 |
+| 術語 | GET/POST | `/terms` | 支持按域、主題、類型、狀態、可見性（`visibility=public\|internal`）分頁過濾 |
 | | GET/PATCH | `/terms/{id}` | 請求與響應可帶 `spec`（結構化定義，見 [11](11-semantic-metamodel.md)）；已發布術語的修改存為待審修訂；`?release=domain@tag` 讀發布快照 |
 | | POST | `/terms/{id}:submit` / `:approve` / `:reject` / `:deprecate` | 生命週期；提交與審批時強制運行元模型校驗 |
 | | POST | `/terms/{id}:validate` | 只運行元模型完整性校驗，返回 `{valid, issues[], warnings[], modeled}` |
@@ -56,12 +56,34 @@ Skill（薄）  只是入口：告訴下游 Agent「有 SemNexus、遇到什麼�
 | 元模型清單 | POST | `/metamodel:import?dry_run=` | 批量建立或修訂術語及實體關係，支援 YAML 和 JSON |
 | 映射清單 | POST | `/bindings:import?dry_run=` | YAML / JSON 批量導入術語 → 字段映射，詳見 [08](08-data-binding.md) |
 | 導入導出 | POST | `/import`（Excel/CSV）、GET `/export` | |
+| 建模推導 | GET | `/modeling/datasets/{ref}/inference?profile=` | writer；欄位邏輯類型、主鍵與時間候選、實體形態，缺少高信心主鍵時返回 `questions` |
+| | GET | `/modeling/entities/{ref}/relation-suggestions?profile=` | writer；雙向關係建議與抽樣佐證（`recommended`／`needs_review`／`unverified`），只讀 |
+| | GET | `/modeling/datasets/{ref}/samples?column=` | 選取欄位的五個高頻樣本與次數，受限欄位需 reviewer |
+| 簡化建模 | POST | `/modeling/entities`、`/modeling/metrics`、`/modeling/dimensions` | 由表、欄位或公式建立業務詞彙及相依對象 |
+| | POST | `/modeling/dimension-values`、`/modeling/qualifiers` | 勾選或合併原值，建立可帶參數的限定條件 |
+| | POST | `/modeling/relation-suggestions:accept` | 提交已選兩端及欄位，服務端取證並保存關係 |
 | 建議審核 | GET | `/suggestions?status=pending` | |
 | | POST | `/suggestions/{id}:accept` / `:reject` | |
 
 指標的 `spec.additivity_inferred=true` 表示可加性由口徑推導。整份回寫會保留推導行為，要明確指定可加性可以省略此旗標並送出 `additivity`。
 
+術語的 `visibility` 預設為 `public`；未帶別名、`spec.kind` 不是 `dimension`／`time` 的 attribute 預設為 `internal`，不進入 search、resolve 與詞典。
+
 發布差異的 `added`、`removed`、`changed` 列出術語版本變更。`relation_changes` 比較凍結的實體關係與關聯鍵，各項包含 `path`、`from`、`to`。當任一側的歷史發布缺少關係快照時，響應會省略此欄位。
+
+### 簡化建模與查詢
+
+六個寫入端點均需 writer。以 `?dry_run=true` 取得 `objects`、`questions` 與 `issues`。回答問題後傳回相同請求，正式寫入會回傳 `change_set`。同一作者在同一業務域的連續操作會沿用開放中的建模批次，也可明確指定批次。將勾選的關係放入另一個建模請求的 `suggestions` 可同批採用。維度取值的 `from_column: true` 回傳帶次數的原值，勾選後再送 `values`。
+
+清單端點接受 `version: 3` 的 YAML 或 JSON，試跑的 `expanded` 是可核對及再送入的 v2 清單，包含 `bindings`。需要回答問題的正式匯入回傳 422 並回滾整批。術語列表可用 `core=true`、`visibility=public`、`hide_generated=true` 控制範圍，`modeling_kind=dimension|qualifier` 適用於欄位選擇器。
+
+`POST /metrics:query` 支援同時傳入 `time_range`、`qualifiers`、`dimension_values`，以及以規則編碼分組的 `parameters`。操作權限、規則、值映射和時間錨點都取自所選發布。以下請求使用依本頁簡化表單建立的詞彙。
+
+```json
+{"metric":"retail:pay_amount","release":"retail@v1","dimensions":[{"attr":"buyer_level"}],
+ "qualifiers":["valid_order"],"parameters":{"valid_order":{"refund_window_days":7}},
+ "dimension_values":["east"],"time_range":{"start":"2026-11-02","end":"2026-12-01"}}
+```
 
 ### 模型驗證與發布治理
 
